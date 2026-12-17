@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.2";
+var WEB_VERSION = "1.3";
 var IDB = {
   db: null,
   open: function () { return new Promise(function (res, rej) { var r = indexedDB.open("finapp", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { IDB.db = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); },
