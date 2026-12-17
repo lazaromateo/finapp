@@ -1,0 +1,147 @@
+// Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
+// Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
+var WEB_VERSION = "1.1";
+var IDB = {
+  db: null,
+  open: function () { return new Promise(function (res, rej) { var r = indexedDB.open("finapp", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { IDB.db = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); },
+  get: function (k) { return new Promise(function (res, rej) { var q = IDB.db.transaction("kv").objectStore("kv").get(k); q.onsuccess = function () { res(q.result); }; q.onerror = function () { rej(q.error); }; }); },
+  set: function (k, v) { return new Promise(function (res, rej) { var t = IDB.db.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = function () { res(); }; t.onerror = t.onabort = function () { rej(t.error || new Error("No se pudo guardar")); }; }); },
+  del: function (k) { return new Promise(function (res) { var t = IDB.db.transaction("kv", "readwrite"); t.objectStore("kv").delete(k); t.oncomplete = function () { res(); }; t.onerror = function () { res(); }; }); },
+  keys: function () { return new Promise(function (res) { var q = IDB.db.transaction("kv").objectStore("kv").getAllKeys(); q.onsuccess = function () { res(q.result || []); }; q.onerror = function () { res([]); }; }); }
+};
+var DB = null, chain = Promise.resolve();
+var idCounter = 0;
+function newId() { idCounter++; return "t" + Date.now().toString(36) + idCounter.toString(36); }
+function nowStr() { return new Date().toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+function dayStr() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function hlog(m) { try { console.log("[Finapp] " + m); } catch (e) {} }
+
+// Guardar: la base entera, y una copia del día dentro del móvil (se guardan 7) por si algo sale mal.
+function persist() {
+  DB.guardado = nowStr();
+  var json = JSON.stringify(DB), day = dayStr();
+  chain = chain.then(function () { return IDB.set("db", json); })
+    .then(function () { return IDB.set("copia-" + day, json); })
+    .then(function () { return IDB.keys(); })
+    .then(function (ks) { var old = ks.filter(function (k) { return /^copia-\d{4}-\d{2}-\d{2}$/.test(k); }).sort().reverse().slice(7); return Promise.all(old.map(IDB.del)); });
+  return chain.then(function () { return backupInfo([]); }, function (e) { hlog("error al guardar: " + e); return backupInfo(["Este móvil: " + (e && e.message || e)]); });
+}
+function backupInfo(errors) {
+  return { when: DB.guardado || null, where: ["este móvil"], errors: errors || [], bookmark: true, n: DB.tx.length, lastBackup: DB.lastBackup || null };
+}
+function ack(seq, info) { if (seq != null && window.__ack) window.__ack({ seq: seq, info: info }); }
+
+// --------- Copias fuera del móvil: compartir finanzas.json + Finanzas.csv (Archivos, iCloud, Drive…) ---------
+function backupFiles() {
+  var day = dayStr(), json = JSON.stringify(DB), csv = toCSV(DB.tx);
+  return [new File([json], "finanzas-" + day + ".json", { type: "application/json" }), new File([csv], "Finanzas-" + day + ".csv", { type: "text/csv" })];
+}
+function doBackup(seq) {
+  var files = backupFiles();
+  var done = function () { DB.lastBackup = new Date().toISOString(); persist().then(function (i) { ack(seq, i); if (window.BK) { BK.lastBackup = DB.lastBackup; BK.when = DB.guardado; } if (window.toast) toast("Copia hecha ✓"); if (window.rerender) rerender(); }); };
+  if (navigator.canShare && navigator.canShare({ files: files })) {
+    navigator.share({ files: files, title: "Copia de Finapp" }).then(done, function (e) { if (e && e.name !== "AbortError") { hlog(e); downloadAll(files); done(); } });
+  } else { downloadAll(files); done(); }
+}
+function downloadAll(files) {
+  files.forEach(function (f, i) { setTimeout(function () { var a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); }, i * 400); });
+}
+
+// --------- Leer archivos: CSV de Money Lover (UTF-16 o UTF-8) o una copia finanzas.json ---------
+function pickFile(cb) {
+  var inp = document.createElement("input"); inp.type = "file"; inp.accept = ".csv,.json,.txt,text/csv,application/json,text/plain";
+  inp.style.display = "none"; document.body.appendChild(inp);
+  inp.onchange = function () { var f = inp.files && inp.files[0]; inp.remove(); if (f) f.arrayBuffer().then(function (buf) { cb(f.name, new Uint8Array(buf)); }); };
+  inp.click();
+}
+function decodeBytes(b) {
+  if (b[0] === 0xFF && b[1] === 0xFE) return decodeUTF16LE(b, 2);
+  if (b[0] === 0xFE && b[1] === 0xFF) return decodeUTF16BE(b, 2);
+  return new TextDecoder("utf-8").decode(b);
+}
+function afterReload(o) { sessionStorage.setItem("finapp_after", JSON.stringify(o)); location.reload(); }
+function handleFile(name, bytes) {
+  var text = decodeBytes(bytes).replace(/^\uFEFF/, "");
+  if (/^\s*\{/.test(text)) return restoreJSON(text);
+  try { importCSV(text); } catch (e) { alert("No he podido importar «" + name + "»:\n" + (e && e.message || e)); }
+}
+function restoreJSON(text) {
+  var c; try { c = JSON.parse(text); } catch (e) { alert("Ese archivo no es una copia válida de Finapp."); return; }
+  if (!c || !Array.isArray(c.tx)) { alert("Ese archivo no es una copia válida de Finapp (no tiene movimientos)."); return; }
+  if (DB.tx.length && !confirm("¿Sustituir los " + DB.tx.length + " movimientos de este móvil por los " + c.tx.length + " de la copia?\n\nLo actual se guarda aparte por si acaso.")) return;
+  IDB.set("antes-de-restaurar", JSON.stringify(DB)).then(function () {
+    DB = c; DB.version = DB.version || 3;
+    return persist();
+  }).then(function () { afterReload({ notice: "Copia restaurada: " + DB.tx.length + " movimientos" }); });
+}
+function importCSV(text) {
+  var before = JSON.stringify(DB);
+  var parsed = parseCSV(text);
+  var rep = { when: nowStr(), n: 0, same: 0, added: [], linked: [], updated: [], modified: [], removed: [], kept: [], dups: [], recon: [] };
+  var r = syncImport(DB.tx, parsed.rows, DB.settings && DB.settings.alias, newId);
+  DB.tx = r.tx; rep.n = parsed.rows.length; rep.same = r.same;
+  ["added", "linked", "updated", "modified", "removed", "kept", "dups"].forEach(function (k) { rep[k] = r[k]; });
+  rep.recon = reconcile(DB.tx, parsed.rows, r.range, r.kept); rep.skipped = parsed.skipped || 0;
+  DB.importado = rep.when;
+  var cap = function (a) { return a.slice(0, 300); };
+  DB.lastImport = Object.assign({}, rep, { added: cap(rep.added), linked: cap(rep.linked), updated: cap(rep.updated), modified: cap(rep.modified), removed: cap(rep.removed), kept: cap(rep.kept),
+    counts: { added: rep.added.length, linked: rep.linked.length, updated: rep.updated.length, modified: rep.modified.length, removed: rep.removed.length, kept: rep.kept.length } });
+  IDB.set("undo", before).then(persist).then(function () { afterReload({ showImport: true, canUndo: true }); });
+}
+
+// --------- Lo que pide la pantalla (antes lo atendía Scriptable) ---------
+var HOST = {
+  handle: function (m) {
+    try {
+      if (m.op === "ready") hlog("lista · " + m.n + " movimientos");
+      else if (m.op === "error") hlog("ERROR " + m.msg);
+      else if (m.op === "apply") {
+        var idx = {}; DB.tx.forEach(function (r, i) { idx[r.id] = i; });
+        (m.link || []).forEach(function (l) { var to = DB.tx[idx[l.to]], from = DB.tx[idx[l.from]]; if (to && from && from.ml) to.ml = from.ml; });
+        var rm = new Set(m.remove || []);
+        (m.upsert || []).forEach(function (r) {
+          if (idx[r.id] != null) { var old = DB.tx[idx[r.id]]; if (!r.ml && old.ml) r.ml = old.ml; DB.tx[idx[r.id]] = r; }
+          else { DB.tx.push(r); idx[r.id] = DB.tx.length - 1; }
+        });
+        if (rm.size) DB.tx = DB.tx.filter(function (r) { return !rm.has(r.id); });
+        if (m.settings) DB.settings = m.settings;
+        persist().then(function (info) { ack(m.seq, info); });
+      }
+      else if (m.op === "export") {
+        if (navigator.share) navigator.share({ text: m.text }).catch(function () {});
+        else if (navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast("Copiado ✓"); });
+      }
+      else if (m.op === "backup" || m.op === "cloudNow") doBackup(m.seq);
+      else if (m.op === "import" || m.op === "restore") pickFile(handleFile);
+      else if (m.op === "undoImport") {
+        IDB.get("undo").then(function (u) { if (!u) return; DB = JSON.parse(u); return IDB.del("undo").then(persist); })
+          .then(function () { afterReload({ notice: "Importación deshecha: todo está como antes" }); });
+      }
+    } catch (e) { hlog("error en " + m.op + ": " + e); if (window.__fail) window.__fail(String(e && e.message || e), m.seq || null); }
+  }
+};
+window.HOST = HOST;
+
+// --------- Arranque ---------
+function startApp() {
+  var after = {}; try { after = JSON.parse(sessionStorage.getItem("finapp_after") || "{}"); } catch (e) {}
+  sessionStorage.removeItem("finapp_after");
+  if (!after.canUndo) IDB.del("undo");
+  window.BOOT = { tx: DB.tx, settings: DB.settings, meta: { version: WEB_VERSION, importado: DB.importado, notice: after.notice || null, backup: backupInfo([]),
+    lastImport: DB.lastImport || null, showImport: !!after.showImport, canUndo: !!after.canUndo } };
+  var s = document.createElement("script"); s.src = "app.js?v=" + WEB_VERSION; document.body.appendChild(s);
+}
+function welcome() {
+  var w = document.getElementById("welcome"); w.style.display = "flex";
+  document.getElementById("wRestore").onclick = function () { pickFile(handleFile); };
+  document.getElementById("wML").onclick = function () { pickFile(handleFile); };
+  document.getElementById("wEmpty").onclick = function () { w.style.display = "none"; startApp(); };
+}
+IDB.open().then(function () { return IDB.get("db"); }).then(function (s) {
+  DB = s ? JSON.parse(s) : { version: 3, tx: [], settings: null, importado: null };
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(function (ok) { hlog("almacenamiento persistente: " + ok); });
+  if (!DB.tx.length && !DB.settings) welcome(); else startApp();
+}).catch(function (e) {
+  document.body.insertAdjacentHTML("beforeend", '<div style="padding:30px;font:16px -apple-system,sans-serif;color:#fff">⚠️ No puedo abrir el almacenamiento del móvil: ' + e + '</div>');
+});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function (e) { hlog("sin modo sin conexión: " + e); });
