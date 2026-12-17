@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.1";
+var WEB_VERSION = "1.2";
 var IDB = {
   db: null,
   open: function () { return new Promise(function (res, rej) { var r = indexedDB.open("finapp", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { IDB.db = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); },
@@ -48,8 +48,8 @@ function downloadAll(files) {
 }
 
 // --------- Leer archivos: CSV de Money Lover (UTF-16 o UTF-8) o una copia finanzas.json ---------
-function pickFile(cb) {
-  var inp = document.createElement("input"); inp.type = "file"; inp.accept = ".csv,.json,.txt,text/csv,application/json,text/plain";
+function pickFile(cb, accept) {
+  var inp = document.createElement("input"); inp.type = "file"; inp.accept = accept || ".csv,.json,.txt,text/csv,application/json,text/plain";
   inp.style.display = "none"; document.body.appendChild(inp);
   inp.onchange = function () { var f = inp.files && inp.files[0]; inp.remove(); if (f) f.arrayBuffer().then(function (buf) { cb(f.name, new Uint8Array(buf)); }); };
   inp.click();
@@ -89,6 +89,37 @@ function importCSV(text) {
   IDB.set("undo", before).then(persist).then(function () { afterReload({ showImport: true, canUndo: true }); });
 }
 
+// --------- Revisión con Claude: resumen (.md) + historial (Finanzas.csv) por el menú de compartir ---------
+function doReview(m) {
+  var files = [new File([m.text], m.name, { type: "text/markdown" }), new File([m.csv], "Finanzas.csv", { type: "text/csv" })];
+  var ok = function () { if (window.onReviewSent) onReviewSent(m.ym, m.kind); };
+  if (navigator.canShare && navigator.canShare({ files: files })) {
+    navigator.share({ files: files, title: "Finapp · revisión " + m.kind }).then(ok, function (e) { if (e && e.name !== "AbortError") { downloadAll(files); ok(); } });
+  } else { downloadAll(files); ok(); }
+}
+// --------- Contactos: selector nativo si existe (Android); en iPhone, un contacto compartido como .vcf ---------
+function parseVCF(t) {
+  t = t.replace(/\r?\n[ \t]/g, "");
+  var out = [];
+  t.split(/\r?\n/).forEach(function (l) {
+    var m = l.match(/^FN(?:;[^:]*)?:(.*)$/i);
+    if (m) { var n = m[1].replace(/\\,/g, ",").replace(/\\;/g, ";").trim(); if (n && out.indexOf(n) < 0) out.push(n); }
+  });
+  return out;
+}
+function pickContactsHost() {
+  var cb = window.__contactsCb || function () {};
+  if (navigator.contacts && navigator.contacts.select) {
+    navigator.contacts.select(["name"], { multiple: true }).then(function (list) { cb(list.map(function (c) { return (c.name || [])[0]; }).filter(Boolean)); }).catch(function () {});
+    return;
+  }
+  pickFile(function (name, bytes) {
+    var names = parseVCF(decodeBytes(bytes));
+    if (names.length > 15 && !confirm("El archivo tiene " + names.length + " contactos. ¿Añadirlos todos como personas?")) return;
+    cb(names);
+  }, ".vcf,text/vcard,text/x-vcard,text/directory");
+}
+
 // --------- Lo que pide la pantalla (antes lo atendía Scriptable) ---------
 var HOST = {
   handle: function (m) {
@@ -113,6 +144,8 @@ var HOST = {
       }
       else if (m.op === "backup" || m.op === "cloudNow") doBackup(m.seq);
       else if (m.op === "import" || m.op === "restore") pickFile(handleFile);
+      else if (m.op === "review") doReview(m);
+      else if (m.op === "contacts") pickContactsHost();
       else if (m.op === "undoImport") {
         IDB.get("undo").then(function (u) { if (!u) return; DB = JSON.parse(u); return IDB.del("undo").then(persist); })
           .then(function () { afterReload({ notice: "Importación deshecha: todo está como antes" }); });
@@ -144,4 +177,27 @@ IDB.open().then(function () { return IDB.get("db"); }).then(function (s) {
 }).catch(function (e) {
   document.body.insertAdjacentHTML("beforeend", '<div style="padding:30px;font:16px -apple-system,sans-serif;color:#fff">⚠️ No puedo abrir el almacenamiento del móvil: ' + e + '</div>');
 });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function (e) { hlog("sin modo sin conexión: " + e); });
+// --------- Sin internet: el programa queda guardado en el móvil (service worker) ---------
+window.OFFLINE_READY = false;
+function checkOffline() {
+  if (!("caches" in window)) return;
+  caches.has("finapp-" + WEB_VERSION).then(function (ok) {
+    var was = window.OFFLINE_READY; window.OFFLINE_READY = ok && !!navigator.serviceWorker.controller;
+    if (window.OFFLINE_READY && !was) {
+      if (!localStorage.getItem("finapp_offline_" + WEB_VERSION)) { localStorage.setItem("finapp_offline_" + WEB_VERSION, "1"); setTimeout(function () { if (window.toast) toast("✈️ Lista para usarse sin internet", 3500); }, 1500); }
+      if (window.current === "set" && window.renderSet) renderSet();
+    }
+  });
+}
+if ("serviceWorker" in navigator) {
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" }).then(function (reg) {
+    if (navigator.onLine) reg.update().catch(function () {});
+  }).catch(function (e) { hlog("sin modo sin conexión: " + e); });
+  navigator.serviceWorker.ready.then(function () { checkOffline(); setTimeout(checkOffline, 3000); });
+  navigator.serviceWorker.addEventListener("controllerchange", function () {
+    checkOffline();
+    if (!hadController) return;                                   // primera instalación: no hace falta recargar
+    if (document.querySelector("#sheet.on")) window.__pendingReload = true; else location.reload();   // versión nueva
+  });
+}
