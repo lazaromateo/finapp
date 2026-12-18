@@ -1,6 +1,8 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.8";
+var WEB_VERSION = "1.8.1";
+// avisos seguros: solo si la app ya está cargada (en Safari, el id "toast" también es una variable)
+function note(t, ms) { if (typeof window.toast === "function") window.toast(t, ms); }
 var IDB = {
   db: null,
   open: function () { return new Promise(function (res, rej) { var r = indexedDB.open("finapp", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { IDB.db = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); },
@@ -38,7 +40,7 @@ function backupFiles() {
 }
 function doBackup(seq) {
   var files = backupFiles();
-  var done = function () { DB.lastBackup = new Date().toISOString(); persist().then(function (i) { ack(seq, i); if (window.BK) { BK.lastBackup = DB.lastBackup; BK.when = DB.guardado; } if (window.toast) toast("Copia hecha ✓"); if (window.rerender) rerender(); }); };
+  var done = function () { DB.lastBackup = new Date().toISOString(); persist().then(function (i) { ack(seq, i); if (window.BK) { BK.lastBackup = DB.lastBackup; BK.when = DB.guardado; } note("Copia hecha ✓"); if (window.rerender) rerender(); }); };
   if (navigator.canShare && navigator.canShare({ files: files })) {
     navigator.share({ files: files, title: "Copia de Finapp" }).then(done, function (e) { if (e && e.name !== "AbortError") { hlog(e); downloadAll(files); done(); } });
   } else { downloadAll(files); done(); }
@@ -145,7 +147,7 @@ var HOST = {
       }
       else if (m.op === "export") {
         if (navigator.share) navigator.share({ text: m.text }).catch(function () {});
-        else if (navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { toast("Copiado ✓"); });
+        else if (navigator.clipboard) navigator.clipboard.writeText(m.text).then(function () { note("Copiado ✓"); });
       }
       else if (m.op === "backup" || m.op === "cloudNow") doBackup(m.seq);
       else if (m.op === "import" || m.op === "restore") pickFile(handleFile);
@@ -190,7 +192,7 @@ function checkOffline() {
   caches.has("finapp-" + WEB_VERSION).then(function (ok) {
     var was = window.OFFLINE_READY; window.OFFLINE_READY = ok && !!navigator.serviceWorker.controller;
     if (window.OFFLINE_READY && !was) {
-      if (!localStorage.getItem("finapp_offline_" + WEB_VERSION)) { localStorage.setItem("finapp_offline_" + WEB_VERSION, "1"); setTimeout(function () { if (window.toast) toast("✈️ Lista para usarse sin internet", 3500); }, 1500); }
+      if (!localStorage.getItem("finapp_offline_" + WEB_VERSION)) { localStorage.setItem("finapp_offline_" + WEB_VERSION, "1"); (function wt(n) { setTimeout(function () { if (typeof window.toast === "function") window.toast("✈️ Lista para usarse sin internet", 3500); else if (n < 20) wt(n + 1); }, 1500); })(0); }
       if (window.current === "set" && window.renderSet) renderSet();
     }
   });
