@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.9";
+var WEB_VERSION = "1.10";
 // avisos seguros: solo si la app ya está cargada (en Safari, el id "toast" también es una variable)
 function note(t, ms) { if (typeof window.toast === "function") window.toast(t, ms); }
 var IDB = {
@@ -192,7 +192,7 @@ function checkOffline() {
   caches.has("finapp-" + WEB_VERSION).then(function (ok) {
     var was = window.OFFLINE_READY; window.OFFLINE_READY = ok && !!navigator.serviceWorker.controller;
     if (window.OFFLINE_READY && !was) {
-      if (!localStorage.getItem("finapp_offline_" + WEB_VERSION)) { localStorage.setItem("finapp_offline_" + WEB_VERSION, "1"); (function wt(n) { setTimeout(function () { if (typeof window.toast === "function") window.toast("✈️ Lista para usarse sin internet", 3500); else if (n < 20) wt(n + 1); }, 1500); })(0); }
+      // (sin aviso: el estado se ve en Ajustes › Instalación y modo avión)
       if (window.current === "set" && window.renderSet) renderSet();
     }
   });
