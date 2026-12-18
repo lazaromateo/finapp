@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.10";
+var WEB_VERSION = "1.11";
 // avisos seguros: solo si la app ya está cargada (en Safari, el id "toast" también es una variable)
 function note(t, ms) { if (typeof window.toast === "function") window.toast(t, ms); }
 var IDB = {
@@ -178,7 +178,99 @@ function welcome() {
   document.getElementById("wML").onclick = function () { pickFile(handleFile); };
   document.getElementById("wEmpty").onclick = function () { w.style.display = "none"; startApp(); };
 }
-IDB.open().then(function () { return IDB.get("db"); }).then(function (s) {
+
+// --------- Bloqueo con PIN y Face ID ---------
+// El PIN (cifrado con SHA-256 y sal) y la llave de Face ID se guardan aparte ("lock"): no van en las copias.
+// Es un bloqueo de pantalla: impide que alguien que coja el móvil vea tus cifras.
+window.LOCK = null;
+var FINLOCK = (function () {
+  function b64(buf) { return btoa(String.fromCharCode.apply(null, new Uint8Array(buf))); }
+  function unb64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+  function rnd(n) { return crypto.getRandomValues(new Uint8Array(n)); }
+  function sha(pin, salt) { return crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin)).then(b64); }
+  var el = null, mode = null, buf = "", onOk = null, fails = 0, waitUntil = 0, hiddenAt = 0, busy = false;
+  function ico(n) { return '<svg class="ico" viewBox="0 0 256 256"><use href="#i-' + n + '"/></svg>'; }
+  function build() {
+    if (el) return;
+    el = document.createElement("div"); el.id = "lockv";
+    el.innerHTML = '<div class="lk-top"><img src="logo-f.png" alt=""><div class="lk-t" id="lkT"></div><div class="lk-dots" id="lkD"><i></i><i></i><i></i><i></i></div><div class="lk-m" id="lkM"></div></div>' +
+      '<div class="lk-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-n="' + n + '">' + n + '</button>'; }).join("") +
+      '<button class="lk-x" id="lkL"></button><button data-n="0">0</button><button class="lk-x" id="lkR">' + ico("backspace") + '</button></div>' +
+      '<button class="lk-forgot" id="lkF">¿Olvidaste el PIN?</button>';
+    document.body.appendChild(el);
+    el.querySelectorAll("[data-n]").forEach(function (b) { b.addEventListener("click", function () { press(b.dataset.n); }); });
+    el.querySelector("#lkR").addEventListener("click", function () { buf = buf.slice(0, -1); dots(); });
+    el.querySelector("#lkL").addEventListener("click", function () { if (mode === "lock" || mode === "verify") { if (window.LOCK && window.LOCK.cred) face(); } else hide(); });
+    el.querySelector("#lkF").addEventListener("click", function () {
+      msg(window.LOCK && window.LOCK.cred ? "Entra con Face ID y cámbialo en Ajustes › Bloqueo." : "Sin Face ID no se puede recuperar: borra Finapp de la pantalla de inicio, vuelve a añadirla y usa «Traer mis datos» con tu última copia.");
+    });
+  }
+  function msg(t, bad) { var m = el.querySelector("#lkM"); m.textContent = t || ""; m.className = "lk-m" + (bad ? " bad" : ""); }
+  function dots() { el.querySelectorAll("#lkD i").forEach(function (d, i) { d.className = i < buf.length ? "on" : ""; }); }
+  function open(m, title, cb) {
+    build(); mode = m; buf = ""; onOk = cb; dots(); msg("");
+    el.querySelector("#lkT").textContent = title;
+    var L = el.querySelector("#lkL"), hasFace = (m === "lock" || m === "verify") && window.LOCK && window.LOCK.cred;
+    L.innerHTML = hasFace ? ico("scan-smiley") + "<small>Face ID</small>" : (m === "lock" ? "" : "Cancelar");
+    L.style.visibility = (hasFace || m !== "lock") ? "visible" : "hidden";
+    if (m === "verify" && !hasFace) L.innerHTML = "Cancelar";
+    el.querySelector("#lkF").style.display = m === "lock" ? "" : "none";
+    el.classList.remove("cover"); el.classList.add("on"); document.body.classList.add("locked");
+    if (hasFace && m === "lock") setTimeout(face, 350);
+  }
+  function hide() { if (!el) return; el.classList.remove("on", "cover"); document.body.classList.remove("locked"); mode = null; buf = ""; }
+  function done() { var cb = onOk; hide(); fails = 0; cb && cb(); }
+  function press(n) {
+    if (busy || buf.length >= 4) return;
+    if (Date.now() < waitUntil) { msg("Espera " + Math.ceil((waitUntil - Date.now()) / 1000) + " s", true); return; }
+    buf += n; dots(); if (buf.length < 4) return;
+    var pin = buf;
+    if (mode === "prompt") { setTimeout(function () { var cb = onOk; hide(); cb && cb(pin); }, 160); return; }
+    busy = true;
+    sha(pin, window.LOCK.salt).then(function (hh) {
+      busy = false;
+      if (hh === window.LOCK.hash) { setTimeout(done, 120); return; }
+      fails++; buf = ""; el.querySelector("#lkD").classList.remove("shake"); void el.offsetWidth; el.querySelector("#lkD").classList.add("shake");
+      setTimeout(dots, 250);
+      if (fails >= 5) { waitUntil = Date.now() + 30000; fails = 0; msg("Demasiados intentos. Espera 30 s", true); } else msg("PIN incorrecto", true);
+    });
+  }
+  function face() {
+    var L = window.LOCK; if (!L || !L.cred || !window.PublicKeyCredential) return;
+    navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: "public-key", id: unb64(L.cred), transports: ["internal", "hybrid"] }], userVerification: "required", timeout: 60000 } })
+      .then(function (c) { if (c && b64(c.rawId) === L.cred) done(); })
+      .catch(function (e) { hlog("Face ID: " + (e && e.name)); });
+  }
+  var api = {
+    save: function (L, cb) { window.LOCK = L; (L ? IDB.set("lock", JSON.stringify(L)) : IDB.del("lock")).then(function () { cb && cb(); }); },
+    setPin: function (pin, old, cb) { var salt = b64(rnd(16)); sha(pin, salt).then(function (hh) { var L = Object.assign({ after: 60 }, old || {}, { salt: salt, hash: hh }); api.save(L, cb); }); },
+    prompt: function (title, cb) { open("prompt", title, cb); },
+    verify: function (title, cb) { open("verify", title, cb); },
+    lock: function () { if (window.LOCK) open("lock", "Introduce tu PIN", null); },
+    faceCreate: function (cb) {
+      if (!window.PublicKeyCredential) { cb(false, "Este navegador no permite Face ID"); return; }
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(function (ok) {
+        if (!ok) { cb(false, "Face ID no está disponible en este iPhone"); return; }
+        return navigator.credentials.create({ publicKey: { challenge: rnd(32), rp: { name: "Finapp" }, user: { id: rnd(16), name: "Finapp", displayName: "Finapp" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" }, timeout: 60000, attestation: "none" } })
+          .then(function (c) { var L = window.LOCK; L.cred = b64(c.rawId); api.save(L, function () { cb(true); }); });
+      }).catch(function (e) { cb(false, e && e.name === "NotAllowedError" ? "Cancelado" : "No se pudo activar Face ID"); });
+    }
+  };
+  // al salir de la app: se tapa enseguida (para que no se vean cifras en el selector de apps) y al volver se pide el PIN si ha pasado el tiempo elegido
+  document.addEventListener("visibilitychange", function () {
+    if (!window.LOCK) return;
+    if (document.hidden) { if (mode) return; hiddenAt = Date.now(); build(); el.classList.add("cover"); document.body.classList.add("locked"); }
+    else if (!mode) {
+      if ((Date.now() - hiddenAt) / 1000 >= (window.LOCK.after || 0)) api.lock();
+      else { el.classList.remove("cover"); document.body.classList.remove("locked"); }
+    }
+  });
+  return api;
+})();
+window.FINLOCK = FINLOCK;
+IDB.open().then(function () { return IDB.get("lock").then(function (l) { if (l) { try { window.LOCK = JSON.parse(l); FINLOCK.lock(); } catch (e) {} } }); }).then(function () { return IDB.get("db"); }).then(function (s) {
   DB = s ? JSON.parse(s) : { version: 3, tx: [], settings: null, importado: null };
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then(function (ok) { hlog("almacenamiento persistente: " + ok); });
   if (!DB.tx.length && !DB.settings) welcome(); else startApp();
