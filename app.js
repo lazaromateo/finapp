@@ -253,8 +253,8 @@ function renderHome(){
   var tw=S.wallets.filter(function(w){return !w.hidden;}),total=0,liq=0;
   tw.forEach(function(w){w._b=balance(w.name);if(w.inTotal)total+=w._b;if(w.inTotal&&!w.inv)liq+=w._b;});
   tw=tw.slice().sort(function(a,b){return (a.inv?1:0)-(b.inv?1:0)||Math.abs(b._b)-Math.abs(a._b);});   // primero el día a día (de más a menos saldo), al final la inversión
-  var h=hdr('Inicio')+'<div class="sub">'+TX.length+' movimientos · guardados en este móvil</div>'+fullBanner()+reviewBanner()+backupBanner()+catFixBanner();
-  h+='<div class="card hero"><h2>Total</h2><div class="big">'+eur(total)+'</div><div class="sub" style="margin:4px 0 0">Líquido '+eur(liq)+' · Invertido '+eur(total-liq)+'</div></div>'+homeBudgets();
+  var h=hdr('Inicio')+'<div class="sub">'+TX.length+' movimientos · guardados en este móvil</div>'+fullBanner()+newsBanner()+reviewBanner()+backupBanner()+catFixBanner();
+  h+='<div class="card hero"><button class="eyeb" id="eyeB" aria-label="Ocultar importes">'+ICO(S.ui.priv?"eye-slash":"eye")+'</button><h2>Total</h2><div class="big">'+eur(total)+'</div><div class="sub" style="margin:4px 0 0">Líquido '+eur(liq)+' · Invertido '+eur(total-liq)+'</div></div>'+homeBudgets();
   h+='<div class="wtitle">Carteras</div>'+tw.map(function(w){var sub=w.inv?"Inversión":w.inTotal?"":"Fuera del total";return '<div class="wl wcard" style="--c:'+walLook(w).col+'" data-w="'+esc(w.name)+'"><div class="ic">'+walIco(w)+'</div><div class="nm">'+esc(short(w.name))+(sub?'<small>'+sub+'</small>':'')+'</div><div class="v '+(w._b<0?"neg":"")+'">'+eur(w._b)+'</div></div>';}).join("");
   var inc={};S.wallets.forEach(function(w){if(w.inTotal&&!w.hidden)inc[w.name]=1;});
   var byM={};ALL().forEach(function(r){var m=ymOf(r.f);(byM[m]=byM[m]||[]).push(r);});
@@ -410,10 +410,10 @@ function txReport(rows){
     var selIn=tx.cat&&cats[tx.cat]?tx.cat:null,selItem=selIn&&top.some(function(c){return c.name===selIn;})?selIn:(selIn?"__otras":null);
     var ctr=selIn?'<div class="ci">'+ic(selIn)+'</div><div class="cn">'+esc(lab(selIn))+'</div><b>'+eur0(cats[selIn])+'</b><div class="cp">'+Math.round(cats[selIn]/tot*100)+' % · '+cnt[selIn]+' mov.</div>':'<div class="cn">'+(tx.grp?esc(groupLook(tx.grp).n):"Total "+(kind==="gasto"?"gastado":"ingresado"))+'</div><b>'+eur0(tot)+'</b><div class="cp">'+list.length+(lvl==="grp"?" grupos":" categorías")+'</div>';
     h+='<div class="dnw">'+donut(items,tot,selItem)+'<div class="dc">'+ctr+'</div></div>';
-    var shown=tx.allCats?list:top;
+    var shown=list;
     var mxv=shown.length?shown[0].v:1;
     h+=shown.map(function(c){return '<div class="lg2'+(c.name===tx.cat?" on":"")+'" data-c="'+esc(c.name)+'">'+ic(c.name)+'<div class="lgm"><div class="lgt"><span>'+esc(lab(c.name))+'</span><b>'+eur0(c.v)+'</b></div><div class="lgb"><i style="width:'+(c.v/mxv*100).toFixed(1)+'%;background:'+c.color+'"></i></div></div><small>'+(c.v/tot*100).toFixed(c.v/tot<0.1?1:0).replace(".",",")+' %</small>'+(lvl==="grp"?ICO("caret-right"):'')+'</div>';}).join("");
-    if(rest.length)h+='<div class="lg" data-c="__otras"><i style="background:'+GRAY+'"></i><span>'+(tx.allCats?"Ver menos":"Otras "+rest.length)+'</span><b>'+(tx.allCats?"":eur0(items[items.length-1].v))+'</b><small>'+(tx.allCats?"▴":"▾")+'</small></div>';
+    if(false)h+='<div class="lg" data-c="__otras"><i style="background:'+GRAY+'"></i><span>'+(tx.allCats?"Ver menos":"Otras "+rest.length)+'</span><b>'+(tx.allCats?"":eur0(items[items.length-1].v))+'</b><small>'+(tx.allCats?"▴":"▾")+'</small></div>';
     h+='<div class="sub" style="margin:8px 0 0">'+(lvl==="grp"?"Toca un grupo para ver sus categorías.":"Toca una categoría para ver su evolución mes a mes.")+'</div>';
   }
   h+='</div>';
@@ -506,29 +506,37 @@ function bindTxRows(scope){bindLazy();}
 document.addEventListener("click",function(e){var t=e.target.closest&&e.target.closest(".view .tx[data-id]");if(t){var r=byId(t.dataset.id);if(r)openAdd(r);}});
 
 // =================== ANÁLISIS ===================
-var an={ym:ymOf(today()),w:"",q:"",all:false,metric:"gas",cat:null,grp:null};
-function summarize(ym,w){
+var an={ym:ymOf(today()),w:"",q:"",all:false,metric:"gas",cat:null,grp:null,kind:"gasto"};
+function summarize(ym,w,kind){
+  kind=kind||"gasto";var sg=kind==="gasto"?-1:1;
   var sel=ALL().filter(function(r){return ymOf(r.f)===ym&&inWallets(r,w);}),ps=periodSum(sel),prev=[];
   for(var i=1;i<=12;i++)prev.push(addMonths(ym,-i));
-  var pr=ALL().filter(function(r){return prev.indexOf(ymOf(r.f))>=0&&r.t==="gasto"&&inWallets(r,w);});
-  var nm=new Set(pr.map(function(r){return ymOf(r.f);})).size||1,cats={},avg={};
-  sel.forEach(function(r){if(r.t==="gasto")cats[r.c]=(cats[r.c]||0)-r.a;});
-  pr.forEach(function(r){avg[r.c]=(avg[r.c]||0)-r.a/nm;});
-  var list=Object.keys(cats).map(function(c){return {c:c,v:cats[c],avg:avg[c]||0};}).sort(function(a,b){return b.v-a.v;});
-  return {sel:sel,ps:ps,cats:list,gasAvg:pr.reduce(function(s,r){return s-r.a;},0)/nm};
+  var pa=ALL().filter(function(r){return prev.indexOf(ymOf(r.f))>=0&&inWallets(r,w);});
+  var pr=pa.filter(function(r){return r.t==="gasto";}),pk=pa.filter(function(r){return r.t===kind;});
+  var nm=new Set(pr.map(function(r){return ymOf(r.f);})).size||1,nk=new Set(pk.map(function(r){return ymOf(r.f);})).size||1,cats={},avg={};
+  sel.forEach(function(r){if(r.t===kind)cats[r.c]=(cats[r.c]||0)+sg*r.a;});
+  pk.forEach(function(r){avg[r.c]=(avg[r.c]||0)+sg*r.a/nk;});
+  // también las categorías habituales que este mes aún no tienen movimientos (p. ej. una factura que llega a final de mes)
+  // en el mes en curso, también las habituales (en 6 o más de los últimos 12 meses) que aún no han llegado, p. ej. una factura de final de mes
+  if(ym===ymOf(today())){var mc={};pk.forEach(function(r){(mc[r.c]=mc[r.c]||{})[ymOf(r.f)]=1;});
+    Object.keys(avg).forEach(function(c){if(cats[c]==null&&avg[c]>0.5&&Object.keys(mc[c]||{}).length>=6)cats[c]=0;});}
+  var list=Object.keys(cats).filter(function(c){return Math.abs(cats[c])>0.004||cats[c]===0;}).map(function(c){return {c:c,v:cats[c],avg:avg[c]||0};}).sort(function(a,b){return b.v-a.v||b.avg-a.avg;});
+  return {sel:sel,ps:ps,cats:list,avgAll:avg,gasAvg:pr.reduce(function(s,r){return s-r.a;},0)/nm};
 }
 function renderAn(){
   var s=summarize(an.ym,an.w),dg=s.ps.gas-s.gasAvg;
   var h=hdr('Informes')+chips("an",an.w)+'<div class="navr"><button id="ap">‹</button><div class="lbl">'+monthLabel(an.ym)+'</div><button id="anx">›</button></div><div class="pcont">';
   h+='<div class="kpis"><div class="k"><div class="l">Ingresos</div><div class="v pos">'+eur(s.ps.ing)+'</div></div><div class="k"><div class="l">Gastos</div><div class="v">'+eur(s.ps.gas)+'</div><div class="d '+(dg>0?"neg":"pos")+'">'+(dg>0?"+":"")+eur(dg)+' vs. media</div></div><div class="k"><div class="l">Invertido</div><div class="v">'+eur(s.ps.inv)+'</div></div><div class="k"><div class="l">Resultado</div><div class="v '+(s.ps.net<0?"neg":"pos")+'">'+eur(s.ps.net)+'</div></div></div>';
   h+='<div class="card"><h2>Últimos 13 meses</h2><div class="seg sm">'+[["gas","Gastos"],["ing","Ingresos"],["net","Ahorro"]].map(function(o){return '<button data-mt="'+o[0]+'" class="'+(an.metric===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>'+anBars()+'</div>';
-  var G={};s.cats.forEach(function(c){var g=catGroup(c.c);(G[g]=G[g]||{k:g,v:0,avg:0,cats:[]});G[g].v+=c.v;G[g].avg+=c.avg;G[g].cats.push(c);});
+  var KD=an.kind||"gasto",isG=KD==="gasto",sk=KD==="gasto"?s:summarize(an.ym,an.w,KD);
+  var G={};sk.cats.forEach(function(c){var g=catGroup(c.c);(G[g]=G[g]||{k:g,v:0,avg:0,cats:[]});G[g].v+=c.v;G[g].cats.push(c);});
+  Object.keys(sk.avgAll).forEach(function(c){var g=catGroup(c);if(G[g])G[g].avg+=sk.avgAll[c];});
   var gl=Object.keys(G).map(function(k){return G[k];}).filter(function(g){return g.v>0.004||g.avg>0.004;}).sort(function(a,b){return b.v-a.v;});
   var gmx=Math.max.apply(null,gl.map(function(g){return Math.max(g.v,g.avg);}).concat([1]));
-  function barRow(ico,name,v,avg,mx2,extra){var d=v-avg;return '<div class="b"><i style="width:'+(v/mx2*100).toFixed(1)+'%"></i><s style="left:'+(avg/mx2*100).toFixed(1)+'%"></s></div><div class="x">media '+eur0(avg)+' · <span class="'+(d>0?"neg":"pos")+'">'+(d>0?"+":"")+eur0(d)+'</span>'+(extra||"")+'</div>';}
-  h+='<div class="card"><h2>Gasto por grupo</h2>'+(gl.length?gl.map(function(g){var lk=groupLook(g.k),open=an.grp===g.k,cmx=Math.max.apply(null,g.cats.map(function(c){return Math.max(c.v,c.avg);}).concat([1]));
-    return '<div class="ag'+(open?" open":"")+'" data-ag="'+g.k+'"><div class="agh">'+groupTile(g.k)+'<div class="agm"><div class="agt"><span>'+esc(lk.n)+'</span><b>'+eur(g.v)+'</b></div>'+barRow(null,lk.n,g.v,g.avg,gmx,' · '+g.cats.filter(function(c){return c.v>0.004;}).length+' categoría'+(g.cats.length===1?"":"s"))+'</div>'+ICO("caret-down")+'</div>'+
-      '<div class="agc"><div class="agi">'+g.cats.sort(function(a,b){return b.v-a.v;}).map(function(c){var d=c.v-c.avg;return '<div class="cat sub3'+(an.cat===c.c?" on":"")+'" data-ac="'+esc(c.c)+'"><div>'+catIco(c.c)+' '+esc(c.c)+' <span class="arr">'+(an.cat===c.c?"▾":"›")+'</span></div><div class="v">'+eur(c.v)+'</div><div class="b"><i style="width:'+(c.v/cmx*100).toFixed(1)+'%;background:'+lk.col+'"></i><s style="left:'+(c.avg/cmx*100).toFixed(1)+'%"></s></div><div class="x">media '+eur0(c.avg)+' · <span class="'+(d>0?"neg":"pos")+'">'+(d>0?"+":"")+eur0(d)+'</span></div></div>'+(an.cat===c.c?'<div class="catd">'+anCatEvo(c.c)+'</div>':'');}).join("")+'</div></div></div>';}).join(""):'<div class="empty">Sin gastos este mes.</div>')+'<div class="sub" style="margin:8px 0 0">La raya marca tu media de los 12 meses anteriores. Toca un grupo para ver sus categorías, y una categoría para ver su evolución.</div></div>';
+  function barRow(ico,name,v,avg,mx2,extra,inc){var d=v-avg,bad=inc?d<0:d>0;return '<div class="b"><i style="width:'+(Math.max(0,v)/mx2*100).toFixed(1)+'%"></i><s style="left:'+(avg/mx2*100).toFixed(1)+'%"></s></div><div class="x">media '+eur0(avg)+' · <span class="'+(bad?"neg":"pos")+'">'+(d>0?"+":"")+eur0(d)+'</span>'+(extra||"")+'</div>';}
+  h+='<div class="card"><h2>'+(isG?"Gasto":"Ingresos")+' por grupo</h2><div class="seg sm" id="akd"><button data-kd="gasto" class="'+(isG?"on":"")+'">Gastos</button><button data-kd="ingreso" class="'+(isG?"":"on")+'">Ingresos</button></div>'+(gl.length?gl.map(function(g){var lk=groupLook(g.k),open=an.grp===g.k,cmx=Math.max.apply(null,g.cats.map(function(c){return Math.max(c.v,c.avg);}).concat([1]));
+    return '<div class="ag'+(open?" open":"")+'" data-ag="'+g.k+'"><div class="agh">'+groupTile(g.k)+'<div class="agm"><div class="agt"><span>'+esc(lk.n)+'</span><b>'+eur(g.v)+'</b></div>'+barRow(null,lk.n,g.v,g.avg,gmx,' · '+g.cats.length+' categoría'+(g.cats.length===1?"":"s"),!isG)+'</div>'+ICO("caret-down")+'</div>'+
+      '<div class="agc"><div class="agi">'+g.cats.sort(function(a,b){return b.v-a.v;}).map(function(c){var d=c.v-c.avg,z=Math.abs(c.v)<0.005,bad=isG?d>0:d<0;return '<div class="cat sub3'+(an.cat===c.c?" on":"")+(z?" zero":"")+'" data-ac="'+esc(c.c)+'"><div>'+catIco(c.c)+' '+esc(c.c)+' <span class="arr">'+(an.cat===c.c?"▾":"›")+'</span></div><div class="v">'+eur(c.v)+'</div><div class="b"><i style="width:'+(Math.max(0,c.v)/cmx*100).toFixed(1)+'%;background:'+lk.col+'"></i><s style="left:'+(c.avg/cmx*100).toFixed(1)+'%"></s></div><div class="x">'+(z?'Aún nada este mes · media '+eur0(c.avg):'media '+eur0(c.avg)+' · <span class="'+(bad?"neg":"pos")+'">'+(d>0?"+":"")+eur0(d)+'</span>')+'</div></div>'+(an.cat===c.c?'<div class="catd">'+anCatEvo(c.c)+'</div>':'');}).join("")+'</div></div></div>';}).join(""):'<div class="empty">Sin '+(isG?"gastos":"ingresos")+' este mes.</div>')+'<div class="sub" style="margin:8px 0 0">La raya marca tu media de los 12 meses anteriores. Toca un grupo para ver sus categorías, y una categoría para ver su evolución.</div></div>';
   h+='<button class="btn sec" id="aSearch">🔍 Buscar en todo el historial</button>';
   h+='<div class="card"><h2>Revisión con Claude</h2><div class="sub" style="margin:0 0 8px">Se abre el menú de compartir: elige la app de Claude y envíalo a este proyecto. Van el resumen y tu historial completo (Finanzas.csv).</div><div class="row3"><button data-rv="mensual">Mes</button><button data-rv="trimestral">Trimestre</button><button data-rv="anual">Año</button></div></div>';
   $("v-an").innerHTML=h+'</div>';
@@ -536,6 +544,7 @@ function renderAn(){
   $("ap").onclick=function(){turnAn(-1);};
   $("anx").onclick=function(){turnAn(1);};
   if($("amore"))$("amore").onclick=function(){an.all=true;renderAn();};
+  each("#v-an [data-kd]",function(b){b.onclick=function(){an.kind=b.dataset.kd;an.grp=null;an.cat=null;renderAn();};});
   each("#v-an [data-mt]",function(b){b.onclick=function(){an.metric=b.dataset.mt;renderAn();};});
   each("#v-an [data-ac]",function(el){el.onclick=function(e){e.stopPropagation();an.cat=an.cat===el.dataset.ac?null:el.dataset.ac;renderAn();};});
   each("#v-an .agh",function(el){el.onclick=function(){var g=el.parentNode,k=g.dataset.ag,op=!g.classList.contains("open");each("#v-an .ag",function(x){x.classList.remove("open");});if(op)g.classList.add("open");an.grp=op?k:null;an.cat=null;_rv.an=viewSig("an");};});
@@ -580,29 +589,105 @@ function exportText(ym){
 }
 
 // =================== AJUSTES ===================
-var setCatType="gasto";
+var setCatType="gasto",setPage=null;
+var NEWS=[
+ {v:"1.9",d:"18 dic 2026",it:[
+  ["arrows-out-line-vertical","Pantalla completa de verdad","La franja negra de abajo era un fallo de iOS 26 con las apps web. Finapp ahora llega hasta el borde inferior."],
+  ["hand-swipe-right","Deslizar entre pantallas en todas partes","Sobre el calendario o la barra del mes cambias de mes; en el resto de la pantalla pasas a la siguiente pestaña."],
+  ["chart-bar","Informes completos","Salen todas las categorías con gasto en el mes. En el mes en curso, las que pagas casi cada mes y aún no han llegado (como DIGI) aparecen como «Aún nada este mes». La media de cada grupo cuenta todas sus categorías. Nuevo selector Gastos / Ingresos."],
+  ["list-bullets","Transacciones › Informe sin recortes","Dentro de un grupo se ven todas sus categorías, no solo las 7 primeras."],
+  ["gear","Ajustes ordenados","Cada cosa en su apartado, y esta sección de Novedades."],
+  ["eye-slash","Ocultar importes","Toca el ojo del Total en Inicio (o actívalo en Ajustes › Pantallas y privacidad) para difuminar tus saldos."],
+  ["house","Pantalla al abrir","Elige si Finapp se abre en Inicio o en Transacciones."]]},
+ {v:"1.8",d:"18 dic 2026",it:[
+  ["plus-circle","Botón «Agregar transacción»","Sobre la barra; al bajar se encoge y se queda solo el +."],
+  ["squares-four","Barra de 4 pestañas","Inicio, Transacciones, Informes y Presupuestos."],
+  ["sparkle","Transiciones nuevas","Las ventanas alejan la pantalla de detrás, los desplegables aparecen con suavidad y los avisos entran y salen despacio."],
+  ["wrench","1.8.1","Arreglado el error rojo al abrir Finapp por primera vez."]]},
+ {v:"1.7",d:"17 dic 2026",it:[
+  ["navigation-arrow","Barra flotante","Semitransparente, redondeada y más fina."],
+  ["calendar-blank","Calendario en colores","Entradas en verde y salidas en rojo."],
+  ["chart-pie-slice","Gasto por grupo","En Informes, cada grupo con su total y sus categorías desplegables."]]},
+ {v:"1.6",d:"17 dic 2026",it:[
+  ["palette","Colores de cuentas","Openbank, Revolut e Indexa se distinguen a la primera."],
+  ["hand-swipe-right","Deslizar entre pantallas","Y animaciones más suaves y pausadas."],
+  ["chart-donut","Anillo en Informes","Más fino y elegante."]]},
+ {v:"1.5",d:"17 dic 2026",it:[
+  ["broom","Ordenar categorías","Junta duplicadas y recoloca lo mal apuntado. Tus reglas se aplican también a lo que importes de Money Lover."]]},
+ {v:"1.4",d:"16 dic 2026",it:[
+  ["chart-line-up","Gráfica de Inicio","Con ejes, y el saldo de cada cuenta a final de mes."],
+  ["wallet","Carteras ordenadas","Primero el día a día y al final la inversión."],
+  ["seal-check","Logo e iconos","Logo de Finapp e iconos en vez de emojis."]]},
+ {v:"1.0 – 1.3",d:"dic 2026",it:[
+  ["device-mobile","Finapp como app web","Tus datos guardados solo en el móvil, copias, importación de Money Lover y revisión mensual con Claude."],
+  ["airplane","Modo avión","Funciona sin conexión."],
+  ["tree-structure","Categorías por grupos","Personas sugeridas, contactos y nueva pantalla de añadir."]]}];
+function newsVer(){return NEWS[0].v;}
+function newsBanner(){if(!TX.length||S.ui.newsSeen===newsVer())return "";return '<div class="rvb newsb" id="newsb">'+ICO("sparkle")+'<span><b>Novedades de la '+newsVer()+'</b><small>'+esc(NEWS[0].it.slice(0,3).map(function(x){return x[1];}).join(" · "))+'</small></span><b class="go2">Ver</b></div>';}
+document.addEventListener("click",function(e){var t=e.target.closest&&e.target.closest("#newsb");if(t){setPage="novedades";window.__keepPg=true;_rv.set=null;go("set");}});
+function screenInfo(){var st=!!(window.navigator.standalone||(window.matchMedia&&matchMedia("(display-mode: standalone)").matches));
+  return {st:st,ih:window.innerHeight,sh:screen.height,ok:!st||window.innerHeight>=screen.height-2};}
+function setAnim(c){var el=$("v-set");el.classList.remove("spin","spback");void el.offsetWidth;el.classList.add(c);$("main").scrollTop=0;}
+function applyPriv(){document.body.classList.toggle("priv",!!S.ui.priv);}
 function renderSet(){
+  var $=function(id){return document.getElementById(id)||{};};   // en cada apartado solo existen sus botones
   var cnt={};TX.forEach(function(r){cnt[r.c]=(cnt[r.c]||0)+1;});
   var nML=TX.filter(function(r){return r.src==="ml";}).length,nEd=TX.filter(function(r){return r.edited;}).length;
-  var h='<div class="hdr"><button class="backb" id="setBack">'+ICO("caret-down")+'</button><h1>Ajustes</h1></div><div class="brandcard"><img src="logo-f.png" alt=""><div><b>Fin<span>app</span></b><small>Versión '+(BOOT.meta.version||"")+' · '+TX.length+' movimientos · tus datos solo en este móvil</small></div></div>'+oldInstallCard()+'<div class="sub">'+(BOOT.meta.importado?"Última importación de Money Lover: "+BOOT.meta.importado:"Sin importar todavía")+'</div>';
-  // tus datos y copias (versión web)
   var bd=BK.lastBackup?Math.floor((Date.now()-Date.parse(BK.lastBackup))/864e5):null;
-  h+='<div class="card"><h2>Tus datos y copias</h2>';
-  h+='<div class="set">'+tile("device-mobile",ACC)+'<div class="nm">Guardado en este móvil'+(BK.when?' · '+esc(BK.when):'')+'<small>Cada cambio se guarda al instante, también sin conexión. Nada sale del móvil salvo las copias que tú hagas. Si borras el icono de Finapp, se borran estos datos: por eso las copias.</small></div></div>';
-  h+='<div class="set" id="bak">'+(bd!=null&&bd<8?tile("check-circle",ACC):tile("warning","#F2C94C"))+'<div class="nm">Hacer copia ahora<small>'+(bd==null?"Aún no has hecho ninguna":"Última: "+(bd===0?"hoy":"hace "+bd+" día"+(bd===1?"":"s")))+' · Guarda finanzas.json y Finanzas.csv donde elijas: Archivos, iCloud Drive, Google Drive…</small></div><div class="go">›</div></div>';
-  h+='<div class="set">'+tile("alarm",ACC)+'<div class="nm">Recordarme hacer copia</div></div><div class="seg sm">'+[[7,"Cada semana"],[14,"Cada 2 semanas"],[0,"Nunca"]].map(function(o){return '<button data-bd="'+o[0]+'" class="'+((S.ui.bakDays==null?7:S.ui.bakDays)===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>';
-  h+='<div class="set">'+tile("airplane",ACC)+'<div class="nm">Uso sin internet<small>'+(window.OFFLINE_READY?'<span class="pos">Lista ✓</span> Funciona en modo avión.':'Preparando… abre la app una vez con conexión y espera unos segundos.')+'</small></div></div>';
-  h+='<div class="set" id="restore">'+tile("arrow-counter-clockwise",ACC)+'<div class="nm">Restaurar una copia<small>Elige un finanzas.json: de Finapp o de la versión de Scriptable (Archivos › Finanzas)</small></div><div class="go">›</div></div></div>';
-  h+='<div class="card"><h2>Revisión mensual con Claude</h2><div class="set">'+tile("chart-bar",ACC)+'<div class="nm">Aviso al cerrar el mes<small>El día 1 te aparece en Inicio un botón para enviarme el mes. '+(S.ui.lastReview?'Último enviado: '+monthLabel(S.ui.lastReview):'Aún no has enviado ninguno')+'</small></div><input type="checkbox" class="sw" id="rvOn"'+(S.ui.reviewOff?"":" checked")+'></div></div>';
-  h+='<div class="card"><h2>Pantallas</h2><div class="set">'+tile("calendar-blank",ACC)+'<div class="nm">Calendario en Transacciones<small>Plegado = solo una flecha para abrirlo</small></div></div><div class="seg sm">'+[["open","Abierto"],["closed","Plegado"],["hidden","Oculto"]].map(function(o){return '<button data-ui-cal="'+o[0]+'" class="'+(S.ui.cal===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div><div class="set">'+tile("list",ACC)+'<div class="nm">Transacciones se abre en</div></div><div class="seg sm">'+[["lista","Lista"],["informe","Informe"]].map(function(o){return '<button data-ui-tv="'+o[0]+'" class="'+(S.ui.txView===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div></div>';
-  h+='<div class="card"><h2>Cuentas</h2>'+S.wallets.map(function(w,i){return '<div class="set" data-wi="'+i+'">'+walIco(w)+'<div class="nm">'+esc(w.name)+'<small>'+eur(balance(w.name))+(w.hidden?" · oculta":"")+(w.inv?" · inversión":"")+(!w.inTotal?" · fuera del total":"")+'</small></div><div class="go">›</div></div>';}).join("")+'<button class="more" id="addW">+ Nueva cuenta</button></div>';
+  var T={datos:"Copias y restauración",ml:"Money Lover",revision:"Revisión con Claude",cuentas:"Cuentas",categorias:"Categorías",recurrentes:"Recurrentes",personas:"Personas",pantallas:"Pantallas y privacidad",novedades:"Novedades",instalacion:"Instalación y modo avión"};
+  var pg=T[setPage]?setPage:null,x="";
+  if(!pg){
+    var si=screenInfo(),nRec=S.recurring.filter(function(r){return r.active;}).length,nCat=S.cats.filter(function(c){return !c.hidden;}).length;
+    function row(k,ico,col,sub,badge){return '<div class="set" data-pg="'+k+'">'+tile(ico,col||ACC)+'<div class="nm">'+T[k]+(sub?'<small>'+sub+'</small>':'')+'</div>'+(badge||'')+'<div class="go">›</div></div>';}
+    x='<div class="hdr"><button class="backb" id="setBack">'+ICO("caret-down")+'</button><h1>Ajustes</h1></div><div class="brandcard"><img src="logo-f.png" alt=""><div><b>Fin<span>app</span></b><small>Versión '+(BOOT.meta.version||"")+' · '+TX.length+' movimientos · tus datos solo en este móvil</small></div></div>'+oldInstallCard();
+    x+='<div class="sgl">Tus datos</div><div class="card mn">'+row("datos",bd!=null&&bd<8?"check-circle":"warning",bd!=null&&bd<8?ACC:"#F2C94C",bd==null?"Aún no has hecho ninguna copia":"Última copia: "+(bd===0?"hoy":"hace "+bd+" día"+(bd===1?"":"s")))+row("ml","download-simple",null,BOOT.meta.importado?"Última importación: "+esc(BOOT.meta.importado):"Importar tu historial")+row("revision","paper-plane-tilt",null,S.ui.reviewOff?"Aviso desactivado":(S.ui.lastReview?"Último mes enviado: "+monthLabel(S.ui.lastReview):"Aviso el día 1 de cada mes"))+'</div>';
+    x+='<div class="sgl">Organizar</div><div class="card mn">'+row("cuentas","wallet",null,S.wallets.filter(function(w){return !w.hidden;}).length+" cuentas")+row("categorias","tag",null,nCat+" categorías"+((S.ui.catRules||[]).length?" · "+S.ui.catRules.length+" reglas":""))+row("recurrentes","repeat",null,S.recurring.length?nRec+" activo"+(nRec===1?"":"s"):"Ninguno todavía")+row("personas","users",null,S.people.length?esc(S.people.slice(0,3).join(", "))+(S.people.length>3?"…":""):"Ninguna todavía")+'</div>';
+    x+='<div class="sgl">Preferencias</div><div class="card mn">'+row("pantallas","paint-brush",null,"Calendario, pantalla al abrir, ocultar importes")+'</div>';
+    x+='<div class="sgl">Finapp</div><div class="card mn">'+row("novedades","sparkle",null,"Qué hay de nuevo en la "+newsVer(),S.ui.newsSeen!==newsVer()?'<span class="nbadge">Nuevo</span>':'')+row("instalacion","device-mobile",null,(window.OFFLINE_READY?"Lista sin internet":"Preparando modo avión…")+(si.st?(si.ok?" · pantalla completa ✓":" · revisar pantalla"):""))+'</div>';
+    x+='<div class="sub ctr">Finapp '+(BOOT.meta.version||"")+' · hecha a tu medida · sin cuentas ni servidores</div>';
+  } else {
+    x='<div class="hdr sph"><button class="backb lft" id="setBack">'+ICO("caret-down")+'<span>Ajustes</span></button><h1>'+T[pg]+'</h1></div>';
+    if(pg==="datos"){
+  x+='<div class="card"><h2>Tus datos y copias</h2>';
+  x+='<div class="set">'+tile("device-mobile",ACC)+'<div class="nm">Guardado en este móvil'+(BK.when?' · '+esc(BK.when):'')+'<small>Cada cambio se guarda al instante, también sin conexión. Nada sale del móvil salvo las copias que tú hagas. Si borras el icono de Finapp, se borran estos datos: por eso las copias.</small></div></div>';
+  x+='<div class="set" id="bak">'+(bd!=null&&bd<8?tile("check-circle",ACC):tile("warning","#F2C94C"))+'<div class="nm">Hacer copia ahora<small>'+(bd==null?"Aún no has hecho ninguna":"Última: "+(bd===0?"hoy":"hace "+bd+" día"+(bd===1?"":"s")))+' · Guarda finanzas.json y Finanzas.csv donde elijas: Archivos, iCloud Drive, Google Drive…</small></div><div class="go">›</div></div>';
+  x+='<div class="set">'+tile("alarm",ACC)+'<div class="nm">Recordarme hacer copia</div></div><div class="seg sm">'+[[7,"Cada semana"],[14,"Cada 2 semanas"],[0,"Nunca"]].map(function(o){return '<button data-bd="'+o[0]+'" class="'+((S.ui.bakDays==null?7:S.ui.bakDays)===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>';
+  x+='<div class="set" id="restore">'+tile("arrow-counter-clockwise",ACC)+'<div class="nm">Restaurar una copia<small>Elige un finanzas.json: de Finapp o de la versión de Scriptable (Archivos › Finanzas)</small></div><div class="go">›</div></div></div>';
+    }else if(pg==="ml"){
+      x+='<div class="sub">'+(BOOT.meta.importado?"Última importación de Money Lover: "+BOOT.meta.importado:"Sin importar todavía")+'</div>';
+  x+='<div class="card"><h2>Money Lover (transición)</h2><div class="set" id="impML">'+tile("download-simple",ACC)+'<div class="nm">Importar CSV de Money Lover<small>En Money Lover: Exportar a CSV y guárdalo en Archivos; aquí lo eliges. Lo que ya tienes, lo que apuntaste también aquí y lo que ajustaste no se duplica ni se pierde. Si exportas solo unas fechas, lo de fuera no se toca. Al terminar verás el resumen y si cuadra cada cuenta.</small></div><div class="go">›</div></div>'+(BOOT.meta.lastImport?'<div class="set" id="lastImp">'+tile("receipt",ACC)+'<div class="nm">Resumen y cuadre de la última importación<small>'+esc(BOOT.meta.lastImport.when)+'</small></div><div class="go">›</div></div>':'')+'<div class="set">'+tile("lock",ACC)+'<div class="nm">Tus datos<small>'+TX.length+' movimientos: '+nML+' traídos de Money Lover ('+nEd+' editados aquí) y '+(TX.length-nML)+' apuntados en la app.</small></div></div></div>';
+    }else if(pg==="revision"){
+  x+='<div class="card"><h2>Revisión mensual con Claude</h2><div class="set">'+tile("chart-bar",ACC)+'<div class="nm">Aviso al cerrar el mes<small>El día 1 te aparece en Inicio un botón para enviarme el mes. '+(S.ui.lastReview?'Último enviado: '+monthLabel(S.ui.lastReview):'Aún no has enviado ninguno')+'</small></div><input type="checkbox" class="sw" id="rvOn"'+(S.ui.reviewOff?"":" checked")+'></div></div>';
+    }else if(pg==="pantallas"){
+  x+='<div class="card"><h2>Pantallas</h2><div class="set">'+tile("calendar-blank",ACC)+'<div class="nm">Calendario en Transacciones<small>Plegado = solo una flecha para abrirlo</small></div></div><div class="seg sm">'+[["open","Abierto"],["closed","Plegado"],["hidden","Oculto"]].map(function(o){return '<button data-ui-cal="'+o[0]+'" class="'+(S.ui.cal===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div><div class="set">'+tile("list",ACC)+'<div class="nm">Transacciones se abre en</div></div><div class="seg sm">'+[["lista","Lista"],["informe","Informe"]].map(function(o){return '<button data-ui-tv="'+o[0]+'" class="'+(S.ui.txView===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>'+
+    '<div class="set">'+tile("house",ACC)+'<div class="nm">Al abrir Finapp, mostrar</div></div><div class="seg sm">'+[["home","Inicio"],["tx","Transacciones"]].map(function(o){return '<button data-ui-st="'+o[0]+'" class="'+((S.ui.start||"home")===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>'+
+    '<div class="set">'+tile("eye-slash",ACC)+'<div class="nm">Ocultar importes<small>Difumina el total, los saldos y la gráfica de Inicio. También puedes tocar el ojo junto al Total.</small></div><input type="checkbox" class="sw" id="privOn"'+(S.ui.priv?" checked":"")+'></div></div>';
+    }else if(pg==="cuentas"){
+  x+='<div class="card"><h2>Cuentas</h2>'+S.wallets.map(function(w,i){return '<div class="set" data-wi="'+i+'">'+walIco(w)+'<div class="nm">'+esc(w.name)+'<small>'+eur(balance(w.name))+(w.hidden?" · oculta":"")+(w.inv?" · inversión":"")+(!w.inTotal?" · fuera del total":"")+'</small></div><div class="go">›</div></div>';}).join("")+'<button class="more" id="addW">+ Nueva cuenta</button></div>';
+    }else if(pg==="categorias"){
   var g=S.cats.filter(function(c){return c.type===setCatType;}).sort(function(a,b){return (cnt[b.name]||0)-(cnt[a.name]||0);});
-  h+='<div class="card"><h2>Categorías</h2><div class="set" id="catFix">'+tile("broom",ACC)+'<div class="nm">Ordenar categorías duplicadas<small>Junta las que son lo mismo y recoloca lo que está mal apuntado</small></div><div class="go">›</div></div>'+catRulesCard()+'<div class="seg"><button data-ct="gasto" class="'+(setCatType==="gasto"?"on":"")+'">Gastos</button><button data-ct="ingreso" class="'+(setCatType==="ingreso"?"on":"")+'">Ingresos</button></div>'+GROUP_DEF.filter(function(gr){return g.some(function(c){return catGroup(c.name)===gr.k;});}).map(function(gr){return '<div class="sgh">'+groupTile(gr.k)+'<b>'+esc(gr.n)+'</b></div>'+g.filter(function(c){return catGroup(c.name)===gr.k;}).map(function(c){return '<div class="set sub2" data-cat="'+esc(c.name)+'">'+catIco(c.name)+'<div class="nm">'+esc(c.name)+'<small>'+(cnt[c.name]||0)+' movimientos'+(c.hidden?" · oculta":"")+'</small></div><div class="go">›</div></div>';}).join("");}).join("")+'<button class="more" id="addC">+ Nueva categoría</button></div>';
-  h+='<div class="card"><h2>Recurrentes</h2>'+(S.recurring.length?S.recurring.map(function(r,i){var nx=nextDate(r,r.last||dayBefore(r.start||today()));return '<div class="set" data-ri="'+i+'"><div style="font-size:20px">'+(r.type==="transferencia"?tile("arrows-left-right",GROUPS.dinero):catIco(r.c))+'</div><div class="nm">'+esc(r.n||r.c||"Transferencia")+'<small>'+eur(r.type==="gasto"?-r.a:r.a)+' · día '+r.day+(r.freq==="anual"?" de "+MESES[r.month-1].toLowerCase():" de cada mes")+' · '+esc(short(r.w))+(r.type==="transferencia"?" → "+esc(short(r.w2)):"")+(r.active?(nx?" · próximo "+nx.split("-").reverse().join("/"):""):" · pausado")+'</small></div><div class="go">›</div></div>';}).join(""):'<div class="empty">Ninguno todavía. Aquí van la nómina, la hipoteca, Indexa, Spotify…</div>')+'<button class="more" id="addR">+ Nuevo recurrente</button></div>';
-  h+='<div class="card"><h2>Personas</h2><div class="pp">'+S.people.map(function(p,i){return '<button data-pi="'+i+'">'+esc(p)+' ✕</button>';}).join("")+'</div><div class="row2" style="margin-top:10px"><input id="newP" placeholder="Nombre (p. ej. Lau)"><button class="btn" style="margin:0;flex:0 0 90px" id="addP">Añadir</button></div><button class="more" id="contP">Elegir de mis contactos</button><div class="sub" style="margin:6px 0 0">En iPhone: en Contactos abre a la persona › Compartir contacto › Guardar en Archivos, y aquí eliges ese archivo. Solo se guarda el nombre.</div></div>';
-  h+='<div class="card"><h2>Money Lover (transición)</h2><div class="set" id="impML">'+tile("download-simple",ACC)+'<div class="nm">Importar CSV de Money Lover<small>En Money Lover: Exportar a CSV y guárdalo en Archivos; aquí lo eliges. Lo que ya tienes, lo que apuntaste también aquí y lo que ajustaste no se duplica ni se pierde. Si exportas solo unas fechas, lo de fuera no se toca. Al terminar verás el resumen y si cuadra cada cuenta.</small></div><div class="go">›</div></div>'+(BOOT.meta.lastImport?'<div class="set" id="lastImp">'+tile("receipt",ACC)+'<div class="nm">Resumen y cuadre de la última importación<small>'+esc(BOOT.meta.lastImport.when)+'</small></div><div class="go">›</div></div>':'')+'<div class="set">'+tile("lock",ACC)+'<div class="nm">Tus datos<small>'+TX.length+' movimientos: '+nML+' traídos de Money Lover ('+nEd+' editados aquí) y '+(TX.length-nML)+' apuntados en la app.</small></div></div></div>';
+  x+='<div class="card"><h2>Categorías</h2><div class="set" id="catFix">'+tile("broom",ACC)+'<div class="nm">Ordenar categorías duplicadas<small>Junta las que son lo mismo y recoloca lo que está mal apuntado</small></div><div class="go">›</div></div>'+catRulesCard()+'<div class="seg"><button data-ct="gasto" class="'+(setCatType==="gasto"?"on":"")+'">Gastos</button><button data-ct="ingreso" class="'+(setCatType==="ingreso"?"on":"")+'">Ingresos</button></div>'+GROUP_DEF.filter(function(gr){return g.some(function(c){return catGroup(c.name)===gr.k;});}).map(function(gr){return '<div class="sgh">'+groupTile(gr.k)+'<b>'+esc(gr.n)+'</b></div>'+g.filter(function(c){return catGroup(c.name)===gr.k;}).map(function(c){return '<div class="set sub2" data-cat="'+esc(c.name)+'">'+catIco(c.name)+'<div class="nm">'+esc(c.name)+'<small>'+(cnt[c.name]||0)+' movimientos'+(c.hidden?" · oculta":"")+'</small></div><div class="go">›</div></div>';}).join("");}).join("")+'<button class="more" id="addC">+ Nueva categoría</button></div>';
+    }else if(pg==="recurrentes"){
+  x+='<div class="card"><h2>Recurrentes</h2>'+(S.recurring.length?S.recurring.map(function(r,i){var nx=nextDate(r,r.last||dayBefore(r.start||today()));return '<div class="set" data-ri="'+i+'"><div style="font-size:20px">'+(r.type==="transferencia"?tile("arrows-left-right",GROUPS.dinero):catIco(r.c))+'</div><div class="nm">'+esc(r.n||r.c||"Transferencia")+'<small>'+eur(r.type==="gasto"?-r.a:r.a)+' · día '+r.day+(r.freq==="anual"?" de "+MESES[r.month-1].toLowerCase():" de cada mes")+' · '+esc(short(r.w))+(r.type==="transferencia"?" → "+esc(short(r.w2)):"")+(r.active?(nx?" · próximo "+nx.split("-").reverse().join("/"):""):" · pausado")+'</small></div><div class="go">›</div></div>';}).join(""):'<div class="empty">Ninguno todavía. Aquí van la nómina, la hipoteca, Indexa, Spotify…</div>')+'<button class="more" id="addR">+ Nuevo recurrente</button></div>';
+    }else if(pg==="personas"){
+  x+='<div class="card"><h2>Personas</h2><div class="pp">'+S.people.map(function(p,i){return '<button data-pi="'+i+'">'+esc(p)+' ✕</button>';}).join("")+'</div><div class="row2" style="margin-top:10px"><input id="newP" placeholder="Nombre (p. ej. Lau)"><button class="btn" style="margin:0;flex:0 0 90px" id="addP">Añadir</button></div><button class="more" id="contP">Elegir de mis contactos</button><div class="sub" style="margin:6px 0 0">En iPhone: en Contactos abre a la persona › Compartir contacto › Guardar en Archivos, y aquí eliges ese archivo. Solo se guarda el nombre.</div></div>';
+    }else if(pg==="novedades"){
+      x+=NEWS.map(function(n,i){return '<div class="card news'+(i===0?" first":"")+'"><div class="nwh"><b>Versión '+n.v+'</b><small>'+n.d+'</small></div>'+n.it.map(function(t){return '<div class="set">'+tile(t[0],ACC)+'<div class="nm">'+esc(t[1])+'<small>'+esc(t[2])+'</small></div></div>';}).join("")+'</div>';}).join("");
+      if(S.ui.newsSeen!==newsVer()){S.ui.newsSeen=newsVer();commit([],[],true,true);}
+    }else if(pg==="instalacion"){
+      var si2=screenInfo();
+      x+='<div class="card">';
+  x+='<div class="set">'+tile("airplane",ACC)+'<div class="nm">Uso sin internet<small>'+(window.OFFLINE_READY?'<span class="pos">Lista ✓</span> Funciona en modo avión.':'Preparando… abre la app una vez con conexión y espera unos segundos.')+'</small></div></div>';
+      x+='<div class="set">'+tile(si2.ok?"check-circle":"warning",si2.ok?ACC:"#F2C94C")+'<div class="nm">Pantalla completa<small>'+(!si2.st?'Estás en el navegador. Para usar Finapp como app: Safari › Compartir › Añadir a pantalla de inicio.':si2.ok?'<span class="pos">Correcta ✓</span> Finapp ocupa toda la pantalla ('+si2.ih+' de '+si2.sh+' puntos).':'Finapp ocupa '+si2.ih+' de '+si2.sh+' puntos. Cierra Finapp del todo (desliza hacia arriba en el selector de apps) y vuelve a abrirla. Si sigue igual, mándame una captura de esta pantalla.')+'</small></div></div>';
+      x+='<div class="set">'+tile("shield-check",ACC)+'<div class="nm">Tus datos son solo tuyos<small>Finapp no tiene cuentas ni servidores: todo se guarda en este iPhone. Solo sale lo que tú compartes (copias y la revisión con Claude).</small></div></div></div>';
+    }
+  }
+  var h=x;
   $("v-set").innerHTML=h;
-  $("setBack").onclick=function(){go(prevView||"home");};
+  $("setBack").onclick=function(){if(setPage){setPage=null;renderSet();setAnim("spback");}else go(prevView||"home");};
+  each("#v-set [data-pg]",function(el){el.onclick=function(){setPage=el.dataset.pg;renderSet();setAnim("spin");};});
+  each("#v-set [data-ui-st]",function(b){b.onclick=function(){S.ui.start=b.dataset.uiSt;commit([],[],true,true);renderSet();};});
+  $("privOn").onchange=function(){S.ui.priv=this.checked;applyPriv();commit([],[],true,true);};
   each("#v-set [data-wi]",function(el){el.onclick=function(){editWallet(+el.dataset.wi);};});
   each("#v-set [data-ct]",function(el){el.onclick=function(){setCatType=el.dataset.ct;renderSet();};});
   each("#v-set [data-cat]",function(el){el.onclick=function(){editCat(el.dataset.cat);};});
@@ -659,7 +744,7 @@ function turnBud(k){pageTurn(k,"v-bud",function(){bud.ym=addMonths(bud.ym,k);ren
     var t=e.touches[0],ddx=t.clientX-sx,ddy=t.clientY-sy;
     if(lock===null){if(Math.abs(ddx)<9&&Math.abs(ddy)<9)return;
       if(Math.abs(ddx)<=Math.abs(ddy)*1.2||tg.closest(".chips,.chw,.sugs,input,.tabbar")){lock="v";return;}
-      lock=(current!=="home"&&tg.closest(".pcont"))?"h":"tab";
+      lock=(current!=="home"&&tg.closest(".navr,.calw,.kpis"))?"h":"tab";
       el=lock==="h"?pcont("v-"+current):$("v-"+current);if(el._turn){lock="v";return;}el.style.transition="none";}
     if(lock==="tab"){dx=ddx;var ord=TABS,ix=ord.indexOf(current),edge=(dx>0&&ix===0)||(dx<0&&ix===ord.length-1);el.style.transform="translateX("+(edge?dx*0.18:dx*0.45)+"px)";el.style.opacity=String(1-Math.min(0.5,Math.abs(dx)/600));return;}
     if(lock!=="h")return;
@@ -1246,7 +1331,7 @@ function moveInd(v){var b=document.querySelector('.tabbar [data-v="'+v+'"]'),ind
   ind.style.opacity="1";ind.style.width=w+"px";ind.style.transform="translateX("+(r.left-p.left+(r.width-w)/2)+"px)";}
 function go(v){
   var from=current;
-  if(v==="set"&&current!=="set")prevView=current;current=v;
+  if(v==="set"&&current!=="set"){prevView=current;if(!window.__keepPg)setPage=null;}window.__keepPg=false;current=v;
   var el=$("v-"+v),old=$("v-"+from);
   // Ajustes: entra desde la derecha por encima de la pantalla actual, y al volver sale hacia la derecha
   if((v==="set"||from==="set")&&from!==v){
@@ -1264,6 +1349,7 @@ function go(v){
   el.classList.remove("vin","vinl");void el.offsetWidth;el.classList.add(dir);
   scrollTop0();
 }
+document.addEventListener("click",function(e){var t=e.target.closest&&e.target.closest("#eyeB");if(!t)return;S.ui.priv=!S.ui.priv;applyPriv();t.innerHTML=ICO(S.ui.priv?"eye-slash":"eye");commit([],[],true,true);});
 function rerender(){({home:renderHome,tx:renderTx,an:renderAn,bud:renderBud,set:renderSet})[current]();_rv[current]=viewSig(current);}
 each(".tabbar [data-v]",function(b){b.onclick=function(){go(b.dataset.v);};});
 $("fab").onclick=function(){openAdd(null);};
@@ -1274,7 +1360,9 @@ $("fab").onclick=function(){openAdd(null);};
 var setChanged=ensureSettings();
 var gen=runRecurring();
 if(gen.length||setChanged)commit(gen,[],true);
+applyPriv();
 renderHome();
+if(S.ui.start==="tx"&&TX.length){go("tx");}
 send({op:"ready",n:TX.length});
 if(BOOT.meta.showImport&&BOOT.meta.lastImport)setTimeout(openImport,300);
 else if(BOOT.meta.notice)setTimeout(function(){toast(BOOT.meta.notice,5000);},400);
