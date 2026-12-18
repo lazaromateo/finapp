@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.4";
+var WEB_VERSION = "1.6";
 var IDB = {
   db: null,
   open: function () { return new Promise(function (res, rej) { var r = indexedDB.open("finapp", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { IDB.db = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); },
@@ -80,6 +80,11 @@ function importCSV(text) {
   var rep = { when: nowStr(), n: 0, same: 0, added: [], linked: [], updated: [], modified: [], removed: [], kept: [], dups: [], recon: [] };
   var r = syncImport(DB.tx, parsed.rows, DB.settings && DB.settings.alias, newId);
   DB.tx = r.tx; rep.n = parsed.rows.length; rep.same = r.same;
+  // tus reglas de "Ordenar categorías" también para lo nuevo que llega de Money Lover
+  var rules = ((DB.settings && DB.settings.ui && DB.settings.ui.catRules) || []), fixes = (window.CAT_FIX || []).filter(function (f) { return f.t === "move" && rules.indexOf(f.id) >= 0; }), moved = 0;
+  if (fixes.length) { var add = {}; r.added.forEach(function (id) { add[id] = 1; });
+    DB.tx.forEach(function (t) { if (!add[t.id]) return; fixes.forEach(function (f) { if (t.c === f.from && new RegExp(f.re).test(normN(t.n))) { t.c = f.to; t.edited = true; moved++; } }); }); }
+  rep.moved = moved;
   ["added", "linked", "updated", "modified", "removed", "kept", "dups"].forEach(function (k) { rep[k] = r[k]; });
   rep.recon = reconcile(DB.tx, parsed.rows, r.range, r.kept); rep.skipped = parsed.skipped || 0;
   DB.importado = rep.when;
