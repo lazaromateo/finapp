@@ -73,7 +73,7 @@ window.__ack=function(o){clearTimeout(waiting[o.seq]);delete waiting[o.seq];if(o
 window.__bridgeDown=function(){bridgeDown=true;toast("⚠️ No se puede guardar: cierra y vuelve a abrir",6000);};
 window.__fail=function(msg,s){if(s){clearTimeout(waiting[s]);delete waiting[s];}toast("⚠️ "+msg);};
 function twoTap(btn,label,fn){if(btn.dataset.armed){fn();return;}btn.dataset.armed=1;var old=btn.innerHTML;btn.innerHTML=label;setTimeout(function(){if(btn.isConnected){delete btn.dataset.armed;btn.innerHTML=old;}},3000);}
-function toast(t,ms){var el=$("toast");el.textContent=t;el.classList.add("on");clearTimeout(el._t);el._t=setTimeout(function(){el.classList.remove("on");},ms||1800);}
+function toast(t,ms){var el=$("toast");if(el.classList.contains("on")){el.classList.remove("on");void el.offsetWidth;}el.textContent=t;el.classList.add("on");clearTimeout(el._t);el._t=setTimeout(function(){el.classList.remove("on");},ms||2200);}
 
 // ---------- Recurrentes ----------
 function nextDate(r,after){
@@ -253,7 +253,7 @@ function renderHome(){
   var tw=S.wallets.filter(function(w){return !w.hidden;}),total=0,liq=0;
   tw.forEach(function(w){w._b=balance(w.name);if(w.inTotal)total+=w._b;if(w.inTotal&&!w.inv)liq+=w._b;});
   tw=tw.slice().sort(function(a,b){return (a.inv?1:0)-(b.inv?1:0)||Math.abs(b._b)-Math.abs(a._b);});   // primero el día a día (de más a menos saldo), al final la inversión
-  var h=hdr('Inicio')+'<div class="sub">'+TX.length+' movimientos · guardados en este móvil</div>'+reviewBanner()+backupBanner()+catFixBanner();
+  var h=hdr('Inicio')+'<div class="sub">'+TX.length+' movimientos · guardados en este móvil</div>'+fullBanner()+reviewBanner()+backupBanner()+catFixBanner();
   h+='<div class="card hero"><h2>Total</h2><div class="big">'+eur(total)+'</div><div class="sub" style="margin:4px 0 0">Líquido '+eur(liq)+' · Invertido '+eur(total-liq)+'</div></div>'+homeBudgets();
   h+='<div class="wtitle">Carteras</div>'+tw.map(function(w){var sub=w.inv?"Inversión":w.inTotal?"":"Fuera del total";return '<div class="wl wcard" style="--c:'+walLook(w).col+'" data-w="'+esc(w.name)+'"><div class="ic">'+walIco(w)+'</div><div class="nm">'+esc(short(w.name))+(sub?'<small>'+sub+'</small>':'')+'</div><div class="v '+(w._b<0?"neg":"")+'">'+eur(w._b)+'</div></div>';}).join("");
   var inc={};S.wallets.forEach(function(w){if(w.inTotal&&!w.hidden)inc[w.name]=1;});
@@ -686,17 +686,20 @@ function turnBud(k){pageTurn(k,"v-bud",function(){bud.ym=addMonths(bud.ym,k);ren
 function openSheet(title,html,onSave){
   var sh=$("sheet");sh.classList.remove("full");sh.classList.remove("addsh");document.body.classList.add("lock");
   sh.innerHTML='<div class="grab"></div><div class="hd"><button id="shX">Cancelar</button><b>'+title+'</b><button id="shOk" style="font-weight:600">Guardar</button></div>'+html;
-  $("shade").style.display="block";requestAnimationFrame(function(){sh.classList.add("on");});
+  showShade();requestAnimationFrame(function(){sh.classList.add("on");});
   $("shX").onclick=closeSheet;$("shade").onclick=closeSheet;
   $("shOk").onclick=function(){if(onSave()!==false)closeSheet();};
 }
 function openPanel(title,html){
   var sh=$("sheet");sh.classList.remove("full");sh.classList.remove("addsh");document.body.classList.add("lock");
   sh.innerHTML='<div class="grab"></div><div class="hd"><span style="width:60px"></span><b>'+title+'</b><button id="shX" style="font-weight:600">Cerrar</button></div>'+html;
-  $("shade").style.display="block";requestAnimationFrame(function(){sh.classList.add("on");});
+  showShade();requestAnimationFrame(function(){sh.classList.add("on");});
   $("shX").onclick=closeSheet;$("shade").onclick=closeSheet;
 }
-function closeSheet(){var sh=$("sheet");sh.classList.remove("on");$("shade").style.display="none";document.body.classList.remove("lock");setTimeout(function(){if(!sh.classList.contains("on"))sh.classList.remove("addsh");},300);if(window.__pendingReload)location.reload();}
+function showShade(){var sd=$("shade");clearTimeout(sd._t);sd.classList.remove("out");sd.style.display="block";document.body.classList.add("sheeton");}
+function closeSheet(){var sh=$("sheet"),sd=$("shade");sh.classList.remove("on","subon");sd.classList.add("out");document.body.classList.remove("lock","sheeton");
+  clearTimeout(sd._t);sd._t=setTimeout(function(){if(!sh.classList.contains("on")){sd.style.display="none";sd.classList.remove("out");sh.classList.remove("addsh");}},460);
+  if(window.__pendingReload)setTimeout(function(){location.reload();},480);}
 function walletOptions(sel){return S.wallets.filter(function(w){return !w.hidden||w.name===sel;}).map(function(w){return '<option'+(w.name===sel?" selected":"")+'>'+esc(w.name)+'</option>';}).join("");}
 function parseEur(v){return parseFloat(String(v||"").replace(/\s|€/g,"").replace(/\.(?=\d{3}(\D|$))/g,"").replace(",","."));}
 
@@ -832,10 +835,10 @@ function openAdd(e){
   // --- subpáginas ---
   function subpage(title,body,bind){
     var sp=$("subpg");sp.innerHTML='<div class="sphd"><button id="spBack">'+ICO("caret-left")+'Volver</button><b>'+title+'</b><span></span></div><div class="spbody">'+body+'</div>';
-    requestAnimationFrame(function(){sp.classList.add("on");});
+    requestAnimationFrame(function(){sp.classList.add("on");$("sheet").classList.add("subon");});
     $("spBack").onclick=closeSub;bind&&bind();
   }
-  function closeSub(){$("subpg").classList.remove("on");}
+  function closeSub(){$("subpg").classList.remove("on");$("sheet").classList.remove("subon");}
   function catPage(){
     var ty=lockType?null:form.type;
     subpage("Categoría",catTreeHTML(ty,form.c),function(){bindCatTree(ty,function(c){form.c=c;closeSub();drawRows();drawPeople();drawNotes();if(!expr)kp(true);});});
@@ -1150,6 +1153,8 @@ function oldInstall(){
   var d=document.createElement("div");d.style.cssText="position:fixed;top:0;left:0;width:1px;height:env(safe-area-inset-top,0px);visibility:hidden";document.body.appendChild(d);var hh=d.offsetHeight;d.remove();
   return hh===0&&screen.height>=780&&window.innerHeight<screen.height-24;
 }
+function fullBanner(){if(!oldInstall())return "";return '<div class="rvb warnb" id="fullb">'+ICO("warning")+'<span><b>Activa la pantalla completa</b><small>La franja negra de abajo está fuera de la app: hay que volver a añadir Finapp una vez</small></span><b class="go2">Cómo</b></div>';}
+document.addEventListener("click",function(e){var t=e.target.closest&&e.target.closest("#fullb");if(t)go("set");});
 function oldInstallCard(){
   if(!oldInstall())return "";
   return '<div class="card warnc"><div class="wch">'+tile("warning","#F2C94C")+'<b>Falta activar la pantalla completa</b></div><p>Tu icono de Finapp se creó con una versión antigua y el iPhone le sigue reservando la franja negra de abajo. Para arreglarlo hay que volver a añadirla una vez:</p><ol><li><b>Hacer copia ahora</b> (aquí abajo) y guárdala en iCloud Drive › Finapp › 1 Copias.</li><li>Abre <b>lazaromateo.github.io/finapp</b> en Safari › Compartir › <b>Añadir a pantalla de inicio</b>.</li><li>Abre el icono nuevo › <b>Traer mis datos</b> › elige esa copia.</li><li>Comprueba que está todo y borra el icono antiguo.</li></ol></div>';
@@ -1248,11 +1253,12 @@ function go(v){
     var push=v==="set",top=push?el:old,under=push?old:el;
     if(_rv[v]!==viewSig(v)||!el.innerHTML){current=v;rerender();}
     scrollTop0();under.classList.add("on");el.classList.add("on");top.classList.add(push?"pushin":"pushout");under.classList.add(push?"under":"unders");
-    each(".tabbar [data-v]",function(b){b.classList.toggle("on",b.dataset.v===v);});moveInd(v);
+    each(".tabbar [data-v]",function(b){b.classList.toggle("on",b.dataset.v===v);});moveInd(v);$("fab").classList.toggle("gone",v==="set");$("fab").classList.remove("mini");
     setTimeout(function(){top.classList.remove("pushin","pushout");under.classList.remove("under","unders");if(!push)old.classList.remove("on");else under.classList.remove("on");},520);
     return;
   }
   each(".view",function(x){x.classList.toggle("on",x===el);});each(".tabbar [data-v]",function(b){b.classList.toggle("on",b.dataset.v===v);});moveInd(v);
+  $("fab").classList.remove("mini");$("fab").classList.toggle("gone",v==="set");
   if(_rv[v]!==viewSig(v)||!el.innerHTML)rerender();
   var ord=["home","tx","an","bud","set"],dir=ord.indexOf(v)>=ord.indexOf(window._lastTab||"home")?"vin":"vinl";window._lastTab=v;
   el.classList.remove("vin","vinl");void el.offsetWidth;el.classList.add(dir);
@@ -1261,6 +1267,9 @@ function go(v){
 function rerender(){({home:renderHome,tx:renderTx,an:renderAn,bud:renderBud,set:renderSet})[current]();_rv[current]=viewSig(current);}
 each(".tabbar [data-v]",function(b){b.onclick=function(){go(b.dataset.v);};});
 $("fab").onclick=function(){openAdd(null);};
+(function(){var m=$("main"),f=$("fab"),last=0,tk=false;
+  m.addEventListener("scroll",function(){if(tk)return;tk=true;requestAnimationFrame(function(){tk=false;var y=m.scrollTop;
+    if(y>60&&y>last+6)f.classList.add("mini");else if(y<40||y<last-10)f.classList.remove("mini");last=y;});},{passive:true});})();
 
 var setChanged=ensureSettings();
 var gen=runRecurring();

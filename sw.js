@@ -1,6 +1,6 @@
 // Finapp · funciona sin internet. Toda la app se guarda en el móvil y se abre siempre desde aquí.
 // Cuando hay conexión, el móvil comprueba si hay una versión nueva; si la hay, la descarga entera y la cambia de golpe.
-const V = "1.7";
+const V = "1.8";
 const CACHE = "finapp-" + V;
 const SHELL = ["./", "index.html", "app.js", "core.js", "host.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "logo-f.png"];
 self.addEventListener("install", e => e.waitUntil(
