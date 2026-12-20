@@ -506,6 +506,7 @@ function shift(k){
 function fmtShort(v){var a=Math.abs(v);var s=a>=1000?(a/1000).toFixed(a>=10000?0:1).replace(".",",")+"k":a>=100?Math.round(a)+"":a.toFixed(a%1?2:0).replace(".",",");return (v<0?"−":"")+s;}
 // Lo que entra (verde) y lo que sale (rojo) de un conjunto de movimientos. Con "Todas", los traspasos entre tus cuentas no cuentan.
 function inOut(rs,w){var i=0,o=0;rs.forEach(function(r){if(r.t==="ajuste")return;if(!w&&(r.t==="interna"||r.t==="inversion"))return;if(r.a>0)i+=r.a;else o-=r.a;});return {i:i,o:o};}
+function calAmt(v){return v>=1000?fmtShort(v):v>=10?String(Math.round(v)):fmtShort(v);}
 function monthCal(ym,rows){
   var p=ym.split("-").map(Number),off=(new Date(p[0],p[1]-1,1).getDay()+6)%7,n=lastDay(p[0],p[1]),t=today(),by={};
   rows.forEach(function(r){(by[r.f]=by[r.f]||[]).push(r);});
@@ -513,7 +514,7 @@ function monthCal(ym,rows){
   for(var i=0;i<off;i++)h+='<div class="d x"></div>';
   for(var d=1;d<=n;d++){var f=ym+"-"+pad(d),rs=by[f]||[],v=walletNet(rs,tx.w);
     var io=inOut(rs,tx.w);
-    h+='<div class="d'+(f===t?" today":"")+(f===tx.day?" sel":"")+'" data-d="'+f+'"><b>'+d+'</b>'+(io.i>=0.5?'<span class="pi">+'+fmtShort(io.i)+'</span>':'')+(io.o>=0.5?'<span class="po">−'+fmtShort(io.o)+'</span>':'')+'</div>';}
+    h+='<div class="d'+(f===t?" today":"")+(f===tx.day?" sel":"")+'" data-d="'+f+'"><b>'+d+'</b>'+(io.i>=0.5?'<span class="pi">+'+calAmt(io.i)+'</span>':'')+(io.o>=0.5?'<span class="po">−'+calAmt(io.o)+'</span>':'')+'</div>';}
   return h+'</div>';
 }
 function yearCal(y,rows){
@@ -688,24 +689,27 @@ function renderAn(){
   var big=D.sel.filter(function(r){return r.t===KD;}).sort(function(a,b){return Math.abs(b.a)-Math.abs(a.a);}).slice(0,5);
   if(big.length)h+='<div class="card"><h2>'+(isG?"Mayores gastos":"Mayores ingresos")+'</h2><div class="txl toptx">'+big.map(function(r){return txRow(r,!!an.w,true);}).join("")+'</div><button class="more" id="anAll">Ver todos los movimientos de '+esc(isY?D.lbl:D.lbl.toLowerCase())+' ›</button></div>';
   // 5 · Buscar y revisión
-  h+='<button class="btn sec" id="aSearch">'+ICO("magnifying-glass")+' Buscar en todo el historial</button>';
-  h+='<div class="card"><h2>Revisión con Claude</h2><div class="sub" style="margin:0 0 8px">Se abre el menú de compartir: elige la app de Claude y envíalo a este proyecto. Van el resumen y tu historial completo (Finanzas.csv).</div><div class="row3"><button data-rv="mensual">Mes</button><button data-rv="trimestral">Trimestre</button><button data-rv="anual">Año</button></div></div>';
-  $("v-an").innerHTML=h+'</div>';
+  var ak=[an.mode,an.ym,an.y,an.w,an.kind].join("|");$("v-an").innerHTML=h+'</div>';$("v-an").classList.toggle("still",ak===window._anKey);window._anKey=ak;
   $("ap").onclick=function(){turnAn(-1);};
   $("anx").onclick=function(){turnAn(1);};
   each("#v-an [data-am]",function(b){b.onclick=function(){if(an.mode===b.dataset.am)return;an.mode=b.dataset.am;if(an.mode==="año")an.y=an.ym.slice(0,4);an.grp=an.cat=null;renderAn();};});
   each("#v-an [data-kd]",function(b){b.onclick=function(){an.kind=b.dataset.kd;an.grp=null;an.cat=null;renderAn();};});
   each("#v-an [data-mt]",function(b){b.onclick=function(){an.metric=b.dataset.mt;renderAn();};});
-  each("#v-an [data-ac]",function(el){el.onclick=function(e){e.stopPropagation();an.cat=an.cat===el.dataset.ac?null:el.dataset.ac;renderAn();};});
+  // tocar una categoría: su evolución se despliega en el sitio, sin repintar la pantalla (la rueda no se mueve)
+  each("#v-an [data-ac]",function(el){el.onclick=function(e){e.stopPropagation();var c=el.dataset.ac,was=an.cat===c;
+    each("#v-an .catd",function(d){d.classList.add("out");setTimeout(function(){d.remove();},260);});
+    each("#v-an .cat.on",function(x){x.classList.remove("on");var a=x.querySelector(".arr");if(a)a.textContent="›";});
+    an.cat=was?null:c;
+    if(!was){el.classList.add("on");var a=el.querySelector(".arr");if(a)a.textContent="▾";el.insertAdjacentHTML("afterend",'<div class="catd">'+anCatChart(c)+'</div>');bindCharts($("v-an"));}
+    _rv.an=viewSig("an");};});
   function openGrp(k){var op=k&&an.grp!==k;each("#v-an .ag",function(x){x.classList.toggle("open",op&&x.dataset.ag===k);});an.grp=op?k:null;an.cat=null;
+    setTimeout(function(){each("#v-an .catd",function(d){d.remove();});each("#v-an .cat.on",function(x){x.classList.remove("on");var a=x.querySelector(".arr");if(a)a.textContent="›";});},420);
     each("#v-an .dn circle.sg",function(c){var me=c.dataset.c==="g:"+k;c.classList.toggle("on",op&&me);c.classList.toggle("off",op&&!me);});
-    var dc=$("anDC");if(dc){dc.classList.remove("sw");void dc.offsetWidth;dc.innerHTML=_anDC[an.grp||""];dc.classList.add("sw");}_rv.an=viewSig("an");}
+    var dc=$("anDC");if(dc){dc.classList.add("fo");setTimeout(function(){dc.innerHTML=_anDC[an.grp||""];dc.classList.remove("fo");},160);}_rv.an=viewSig("an");}
   each("#v-an .agh",function(el){el.onclick=function(){openGrp(el.parentNode.dataset.ag);};});
   each("#v-an .dn circle.sg",function(c){c.onclick=function(){openGrp(c.dataset.c.slice(2));var g=document.querySelector('#v-an .ag[data-ag="'+c.dataset.c.slice(2)+'"]');if(g&&an.grp)setTimeout(function(){g.scrollIntoView({behavior:"smooth",block:"nearest"});},380);};});
   if($("anAll"))$("anAll").onclick=function(){anPeriodTx();tx.cat=null;go("tx");scrollTop0();};
   bindCharts($("v-an"));bindSearch("#v-an");
-  $("aSearch").onclick=function(){openSearch();};
-  each("#v-an [data-rv]",function(b){b.onclick=function(){sendReview(b.dataset.rv,an.ym);};});
 }
 function topCats(rows,kind,k){var c={};rows.forEach(function(r){var v=catVal(r,kind);if(v)c[r.c]=(c[r.c]||0)+v;});return Object.keys(c).sort(function(a,b){return c[b]-c[a];}).slice(0,k).map(function(n){return {c:n,v:c[n]};});}
 function anBars(){
@@ -746,6 +750,10 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.14",d:"20 dic 2026",it:[
+  ["calendar-blank","Calendario cuadrado","Siete columnas iguales en cualquier iPhone; los importes, sin céntimos desde 10 €, y el día de hoy marcado por dentro."],
+  ["sparkle","Animaciones limpias","La rueda de Informes ya no se descoloca al desplegar: el número del centro cambia con un fundido y las categorías se abren en su sitio, sin que se repinte todo. Lo que se anima, se anima solo al llegar."],
+  ["broom","Informes más ligero","Fuera «Buscar» (está la lupa arriba) y «Revisión con Claude», que pasa a Ajustes › Revisión con Claude › Enviar ahora."]]},
  {v:"1.13",d:"20 dic 2026",it:[
   ["chart-pie-slice","Un solo sitio para analizar","Todo el análisis está en Informes: elige Mes o Año, mira el resumen, en qué se va (rueda y grupos con su comparación), la evolución y tus mayores gastos. Transacciones queda para la lista y el calendario de cada día, con un acceso «Ver el informe»."],
   ["magic-wand","Sugerencias bajo la nota","Al escribir la nota, la parte de arriba se recoge y los movimientos parecidos salen justo debajo, a la vista con el teclado abierto."],
@@ -843,7 +851,9 @@ function renderSet(){
       x+='<div class="sub">'+(BOOT.meta.importado?"Última importación de Money Lover: "+BOOT.meta.importado:"Sin importar todavía")+'</div>';
   x+='<div class="card"><h2>Money Lover (transición)</h2><div class="set" id="impML">'+tile("download-simple",ACC)+'<div class="nm">Importar CSV de Money Lover<small>En Money Lover: Exportar a CSV y guárdalo en Archivos; aquí lo eliges. Lo que ya tienes, lo que apuntaste también aquí y lo que ajustaste no se duplica ni se pierde. Si exportas solo unas fechas, lo de fuera no se toca. Al terminar verás el resumen y si cuadra cada cuenta.</small></div><div class="go">›</div></div>'+(BOOT.meta.lastImport?'<div class="set" id="lastImp">'+tile("receipt",ACC)+'<div class="nm">Resumen y cuadre de la última importación<small>'+esc(BOOT.meta.lastImport.when)+'</small></div><div class="go">›</div></div>':'')+'<div class="set">'+tile("lock",ACC)+'<div class="nm">Tus datos<small>'+TX.length+' movimientos: '+nML+' traídos de Money Lover ('+nEd+' editados aquí) y '+(TX.length-nML)+' apuntados en la app.</small></div></div></div>';
     }else if(pg==="revision"){
-  x+='<div class="card"><h2>Revisión mensual con Claude</h2><div class="set">'+tile("chart-bar",ACC)+'<div class="nm">Aviso al cerrar el mes<small>El día 1 te aparece en Inicio un botón para enviarme el mes. '+(S.ui.lastReview?'Último enviado: '+monthLabel(S.ui.lastReview):'Aún no has enviado ninguno')+'</small></div><input type="checkbox" class="sw" id="rvOn"'+(S.ui.reviewOff?"":" checked")+'></div></div>';
+  x+='<div class="card"><h2>Revisión mensual con Claude</h2><div class="set">'+tile("chart-bar",ACC)+'<div class="nm">Aviso al cerrar el mes<small>El día 1 te aparece en Inicio un botón para enviarme el mes. '+(S.ui.lastReview?'Último enviado: '+monthLabel(S.ui.lastReview):'Aún no has enviado ninguno')+'</small></div><input type="checkbox" class="sw" id="rvOn"'+(S.ui.reviewOff?"":" checked")+'></div></div>'+
+    '<div class="card"><h2>Enviar ahora</h2><div class="sub" style="margin:0 0 10px">Se abre el menú de compartir: elige la app de Claude y envíalo a este proyecto. Van el resumen y tu historial completo (Finanzas.csv).</div>'+
+    [["mensual","Mes pasado",monthLabel(addMonths(ymOf(today()),-1))],["mensual-cur","Este mes, hasta hoy",monthLabel(ymOf(today()))],["trimestral","Último trimestre","3 meses"],["anual","Año","Todo "+today().slice(0,4)]].map(function(o){return '<div class="set" data-rvs="'+o[0]+'">'+tile(o[0]==="anual"?"calendar-blank":"paper-plane-tilt",ACC)+'<div class="nm">'+o[1]+'<small>'+o[2]+'</small></div><div class="go">›</div></div>';}).join("")+'</div>';
     }else if(pg==="pantallas"){
   x+='<div class="card"><h2>Pantallas</h2><div class="set">'+tile("calendar-blank",ACC)+'<div class="nm">Calendario en Transacciones<small>Plegado = solo una flecha para abrirlo</small></div></div><div class="seg sm">'+[["open","Abierto"],["closed","Plegado"],["hidden","Oculto"]].map(function(o){return '<button data-ui-cal="'+o[0]+'" class="'+(S.ui.cal===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>'+
     '<div class="set">'+tile("house",ACC)+'<div class="nm">Al abrir Finapp, mostrar</div></div><div class="seg sm">'+[["home","Inicio"],["tx","Transacciones"]].map(function(o){return '<button data-ui-st="'+o[0]+'" class="'+((S.ui.start||"home")===o[0]?"on":"")+'">'+o[1]+'</button>';}).join("")+'</div>'+
@@ -882,6 +892,7 @@ function renderSet(){
   $("setBack").onclick=function(){if(setPage){setPage=null;renderSet();setAnim("spback");}else go(prevView||"home");};
   each("#v-set [data-pg]",function(el){el.onclick=function(){setPage=el.dataset.pg;renderSet();setAnim("spin");};});
   each("#v-set [data-ui-st]",function(b){b.onclick=function(){S.ui.start=b.dataset.uiSt;commit([],[],true,true);renderSet();};});
+  each("#v-set [data-rvs]",function(b){b.onclick=function(){var k=b.dataset.rvs,cur=ymOf(today());if(k==="mensual")sendReview("mensual",addMonths(cur,-1));else if(k==="mensual-cur")sendReview("mensual",cur);else if(k==="trimestral")sendReview("trimestral",addMonths(cur,-1));else sendReview("anual",cur);};});
   $("lkOn").onchange=function(){var el=this;if(el.checked){el.checked=false;askPin(function(pin){window.FINLOCK.setPin(pin,null,function(){renderSet();toast("Bloqueo activado ✓");});});}
     else{window.FINLOCK.verify("Para quitar el bloqueo, introduce tu PIN",function(){window.FINLOCK.save(null,function(){renderSet();toast("Bloqueo quitado");});});el.checked=true;}};
   $("lkFace").onchange=function(){var el=this;if(el.checked){el.checked=false;window.FINLOCK.faceCreate(function(ok,msg){renderSet();toast(ok?"Face ID activado ✓":(msg||"No se pudo activar Face ID"),3500);});}
@@ -924,7 +935,7 @@ var EASE="cubic-bezier(.22,1,.36,1)",TABS=["home","tx","an","bud"];
 function pcont(id){return document.querySelector("#"+id+" .pcont")||$(id);}
 // "Pasar página": lo de ahora sale hacia un lado y lo nuevo entra suave desde el otro
 function pageTurn(k,id,apply,fromX){
-  var el=pcont(id);if(el._turn)return;el._turn=1;
+  var el=pcont(id);if(el._turn){el.style.transition="";el.style.transform="";el.style.opacity="";return;}el._turn=1;
   el.style.transition="transform .17s cubic-bezier(.4,0,1,1),opacity .17s";el.style.transform="translateX("+(k>0?-34:34)+"%)";el.style.opacity="0";
   setTimeout(function(){
     apply();var nw=pcont(id);
@@ -961,6 +972,7 @@ function turnBud(k){pageTurn(k,"v-bud",function(){bud.ym=addMonths(bud.ym,k);ren
     if(Math.abs(dx)>60){var k=dx<0?1:-1;({tx:turnTx,an:turnAn,bud:turnBud})[current](k);}
     else{el.style.transition="transform .38s "+EASE+",opacity .3s";el.style.transform="";el.style.opacity="";setTimeout(function(){el.style.transition="";},400);}
   },{passive:true});
+  document.addEventListener("touchcancel",function(){if(!el||!lock)return;var e2=el;lock=null;e2.style.transition="transform .35s "+EASE+",opacity .3s";e2.style.transform="";e2.style.opacity="";setTimeout(function(){e2.style.transition="";},380);},{passive:true});
   // arrastrar la ventana hacia abajo para cerrarla
   var dy0=null,cur=0,sh=null;
   document.addEventListener("touchstart",function(e){var h=e.target.closest&&e.target.closest("#sheet .grab,#sheet .hd");if(!h||e.target.closest("button"))return;sh=$("sheet");dy0=e.touches[0].clientY;cur=0;sh.style.transition="none";},{passive:true});
