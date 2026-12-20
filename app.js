@@ -564,6 +564,10 @@ function bindLazy(){
 function bindTxRows(scope){bindLazy();}
 // Un solo "escuchador" para todas las filas de movimientos de las pantallas (también las que se cargan después)
 document.addEventListener("click",function(e){if(window._lpDone&&Date.now()-window._lpDone<700)return;var t=e.target.closest&&e.target.closest(".view .tx[data-id]");if(t){var r=byId(t.dataset.id);if(r)openAdd(r);}});
+// teclado del iPhone: la ventana de añadir se ajusta al hueco visible que deja el teclado (así lo que escribes siempre se ve)
+(function(){var vv=window.visualViewport;if(!vv)return;
+  function upd(){var r=document.documentElement,kb=window.innerHeight-vv.height>120;r.style.setProperty("--vvh",Math.round(vv.height)+"px");r.style.setProperty("--vvt",Math.round(vv.offsetTop)+"px");document.body.classList.toggle("kbd",kb);}
+  vv.addEventListener("resize",upd);vv.addEventListener("scroll",upd);upd();})();
 // mantener pulsado un movimiento: acciones rápidas (editar, duplicar hoy, eliminar)
 (function(){var tm=null,x0=0,y0=0,row=null;
   function cancel(){clearTimeout(tm);tm=null;if(row)row.classList.remove("lp");row=null;}
@@ -750,6 +754,9 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.15",d:"20 dic 2026",it:[
+  ["pencil-simple","La nota siempre a la vista","Con el teclado abierto, la ventana de añadir se ajusta al hueco que queda encima: ves lo que escribes y las sugerencias debajo."],
+  ["scan-smiley","Face ID una sola vez","Si Face ID ya salió solo al abrir, tocar la pantalla no lo lanza otra vez. Solo hace falta tocar si lo cancelas."]]},
  {v:"1.14",d:"20 dic 2026",it:[
   ["calendar-blank","Calendario cuadrado","Siete columnas iguales en cualquier iPhone; los importes, sin céntimos desde 10 €, y el día de hoy marcado por dentro."],
   ["sparkle","Animaciones limpias","La rueda de Informes ya no se descoloca al desplegar: el número del centro cambia con un fundido y las categorías se abren en su sitio, sin que se repinte todo. Lo que se anima, se anima solo al llegar."],
@@ -1178,7 +1185,7 @@ function openAdd(e){
     each("#fNS [data-ns]",function(b){b.addEventListener("pointerdown",function(ev){ev.preventDefault();});b.onclick=function(){var t=window._ns[+b.dataset.ns].t;applyTpl(t,false);$("fN").blur();el.innerHTML="";el.classList.remove("on");toast("Rellenado como la última vez · revisa el importe",2200);};});}
   $("fN").addEventListener("input",drawNS);
   // al escribir la nota: se recoge lo de arriba para que la nota y sus sugerencias queden a la vista con el teclado abierto
-  $("fN").addEventListener("focus",function(){$("sheet").classList.add("noteon");setTimeout(function(){var r=$("rN");if(r)r.scrollIntoView({block:"start",behavior:"smooth"});},320);drawNS();});
+  $("fN").addEventListener("focus",function(){$("sheet").classList.add("noteon");drawNS();setTimeout(function(){var r=$("rN"),fb=r&&r.closest(".fbody");if(r&&fb){var top=r.offsetTop-fb.offsetTop;if(fb.scrollTop>top-8)fb.scrollTop=Math.max(0,top-8);}},380);});
   $("fN").addEventListener("blur",function(){setTimeout(function(){if(document.activeElement!==$("fN")){$("sheet").classList.remove("noteon");var el=$("fNS");if(el){el.classList.remove("on");}}},120);});
   $("fN").onkeydown=function(ev){if(ev.key==="Enter"){ev.preventDefault();this.blur();}};
   if($("fDel"))$("fDel").onclick=function(){twoTap($("fDel"),"Toca otra vez para eliminar",function(){var ids=TX.filter(function(x){return x.id===e.id||(e.link&&x.link===e.link);}).map(function(x){return x.id;});commit([],ids,false);closeSheet();rerender();});};

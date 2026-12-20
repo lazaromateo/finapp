@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.14";
+var WEB_VERSION = "1.15";
 // avisos seguros: solo si la app ya está cargada (en Safari, el id "toast" también es una variable)
 function note(t, ms) { if (typeof window.toast === "function") window.toast(t, ms); }
 var IDB = {
@@ -188,7 +188,7 @@ var FINLOCK = (function () {
   function unb64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
   function rnd(n) { return crypto.getRandomValues(new Uint8Array(n)); }
   function sha(pin, salt) { return crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ":" + pin)).then(b64); }
-  var el = null, mode = null, buf = "", onOk = null, fails = 0, waitUntil = 0, hiddenAt = 0, busy = false;
+  var el = null, mode = null, buf = "", onOk = null, fails = 0, waitUntil = 0, hiddenAt = 0, busy = false, faceBusy = false;
   function ico(n) { return '<svg class="ico" viewBox="0 0 256 256"><use href="#i-' + n + '"/></svg>'; }
   function build() {
     if (el) return;
@@ -202,7 +202,7 @@ var FINLOCK = (function () {
     el.querySelector("#lkR").addEventListener("click", function () { buf = buf.slice(0, -1); dots(); });
     el.querySelector("#lkL").addEventListener("click", function () { if (mode === "lock" || mode === "verify") { if (window.LOCK && window.LOCK.cred) face(); } else hide(); });
     // Face ID con un toque: basta con tocar cualquier parte de la pantalla de bloqueo (iOS no deja lanzarlo solo al abrir)
-    el.addEventListener("click", function (e) { if (mode === "lock" && window.LOCK && window.LOCK.cred && !e.target.closest(".lk-pad button,.lk-forgot")) face(); });
+    el.addEventListener("click", function (e) { if (mode === "lock" && !faceBusy && window.LOCK && window.LOCK.cred && !e.target.closest(".lk-pad button,.lk-forgot")) face(); });
     el.querySelector("#lkF").addEventListener("click", function () {
       msg(window.LOCK && window.LOCK.cred ? "Entra con Face ID y cámbialo en Ajustes › Bloqueo." : "Sin Face ID no se puede recuperar: borra Finapp de la pantalla de inicio, vuelve a añadirla y usa «Traer mis datos» con tu última copia.");
     });
@@ -217,7 +217,7 @@ var FINLOCK = (function () {
     L.style.visibility = (hasFace || m !== "lock") ? "visible" : "hidden";
     if (m === "verify" && !hasFace) L.innerHTML = "Cancelar";
     el.querySelector("#lkF").style.display = m === "lock" ? "" : "none";
-    if (hasFace && m === "lock") msg("Toca la pantalla para usar Face ID");
+    if (hasFace && m === "lock") msg("");
     el.classList.remove("cover"); el.classList.add("on"); document.body.classList.add("locked");
     if (hasFace && m === "lock") setTimeout(face, 350);
   }
@@ -238,11 +238,13 @@ var FINLOCK = (function () {
       if (fails >= 5) { waitUntil = Date.now() + 30000; fails = 0; msg("Demasiados intentos. Espera 30 s", true); } else msg("PIN incorrecto", true);
     });
   }
+  // Face ID: si ya está en marcha (p. ej. el automático al abrir), un toque no lo lanza otra vez
   function face() {
-    var L = window.LOCK; if (!L || !L.cred || !window.PublicKeyCredential) return;
+    var L = window.LOCK; if (!L || !L.cred || !window.PublicKeyCredential || faceBusy) return;
+    faceBusy = true;
     navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: "public-key", id: unb64(L.cred), transports: ["internal", "hybrid"] }], userVerification: "required", timeout: 60000 } })
-      .then(function (c) { if (c && b64(c.rawId) === L.cred) done(); })
-      .catch(function (e) { hlog("Face ID: " + (e && e.name)); });
+      .then(function (c) { faceBusy = false; if (c && b64(c.rawId) === L.cred) done(); })
+      .catch(function (e) { faceBusy = false; hlog("Face ID: " + (e && e.name)); if (mode === "lock") msg("Toca la pantalla para usar Face ID"); });
   }
   var api = {
     save: function (L, cb) { window.LOCK = L; (L ? IDB.set("lock", JSON.stringify(L)) : IDB.del("lock")).then(function () { cb && cb(); }); },
