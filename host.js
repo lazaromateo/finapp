@@ -1,6 +1,6 @@
 // Finapp (versión web) · Todo se guarda en este móvil (IndexedDB) y funciona sin conexión.
 // Este archivo hace lo que antes hacía Scriptable: guardar, importar de Money Lover, copias y restaurar.
-var WEB_VERSION = "1.11";
+var WEB_VERSION = "1.12";
 // avisos seguros: solo si la app ya está cargada (en Safari, el id "toast" también es una variable)
 function note(t, ms) { if (typeof window.toast === "function") window.toast(t, ms); }
 var IDB = {
@@ -201,6 +201,8 @@ var FINLOCK = (function () {
     el.querySelectorAll("[data-n]").forEach(function (b) { b.addEventListener("click", function () { press(b.dataset.n); }); });
     el.querySelector("#lkR").addEventListener("click", function () { buf = buf.slice(0, -1); dots(); });
     el.querySelector("#lkL").addEventListener("click", function () { if (mode === "lock" || mode === "verify") { if (window.LOCK && window.LOCK.cred) face(); } else hide(); });
+    // Face ID con un toque: basta con tocar cualquier parte de la pantalla de bloqueo (iOS no deja lanzarlo solo al abrir)
+    el.addEventListener("click", function (e) { if (mode === "lock" && window.LOCK && window.LOCK.cred && !e.target.closest(".lk-pad button,.lk-forgot")) face(); });
     el.querySelector("#lkF").addEventListener("click", function () {
       msg(window.LOCK && window.LOCK.cred ? "Entra con Face ID y cámbialo en Ajustes › Bloqueo." : "Sin Face ID no se puede recuperar: borra Finapp de la pantalla de inicio, vuelve a añadirla y usa «Traer mis datos» con tu última copia.");
     });
@@ -215,6 +217,7 @@ var FINLOCK = (function () {
     L.style.visibility = (hasFace || m !== "lock") ? "visible" : "hidden";
     if (m === "verify" && !hasFace) L.innerHTML = "Cancelar";
     el.querySelector("#lkF").style.display = m === "lock" ? "" : "none";
+    if (hasFace && m === "lock") msg("Toca la pantalla para usar Face ID");
     el.classList.remove("cover"); el.classList.add("on"); document.body.classList.add("locked");
     if (hasFace && m === "lock") setTimeout(face, 350);
   }

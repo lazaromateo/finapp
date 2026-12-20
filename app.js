@@ -100,6 +100,45 @@ function makeTx(o){ // o: {type,a,w,w2,c,n,f,p,rec}
   return out;
 }
 var REC_SEED=[["Supermercado",280,"Supermercados - Cuenta conjunta"],["Inversión",300,"Indexa capital - Inversión mensual"],["Factura de plataformas",3.5,"Spotify - Familiar"],["Factura de electricidad",60,"Luz - Iberdrola"],["Factura hipoteca",310,"Hipoteca - Bankinter"],["Factura seguro de vida",10,"Seguros de vida - Bankinter"],["Factura seguro de hogar",25,"Seguro del hogar - Generali Seguros"],["Factura de agua",15,"Agua - Emivasa"],["Factura gastos comunidad",30,"Gastos Comunidad - Bankinter"]];
+// recurrentes agrupados por familia, con lo que suponen al mes
+function recMonthly(r){var a=Math.abs(Number(r.a)||0);return r.freq==="anual"?a/12:a;}
+function recByFamily(){
+  if(!S.recurring.length)return '<div class="card"><div class="empty">Ninguno todavía. Aquí van la nómina, la hipoteca, Indexa, Spotify…</div><button class="more" id="addR">+ Nuevo recurrente</button></div>';
+  var G={},tot={gasto:0,ingreso:0,inv:0};
+  S.recurring.forEach(function(r,i){
+    var k=r.type==="transferencia"?"__tr":(r.c==="Inversión"?"dinero":catGroup(r.c));
+    (G[k]=G[k]||{k:k,rows:[],m:0}).rows.push({r:r,i:i});
+    if(r.active){var m=recMonthly(r);G[k].m+=m;if(r.type==="ingreso")tot.ingreso+=m;else if(k==="dinero")tot.inv+=m;else if(r.type==="gasto")tot.gasto+=m;}
+  });
+  var keys=Object.keys(G).sort(function(a,b){return G[b].m-G[a].m;});
+  var h='<div class="card recsum"><div class="rs"><span>Gastos fijos</span><b>'+eur(tot.gasto)+'</b><small>al mes</small></div>'+(tot.inv?'<div class="rs"><span>Inversión</span><b>'+eur(tot.inv)+'</b><small>al mes</small></div>':'')+(tot.ingreso?'<div class="rs"><span>Ingresos fijos</span><b class="pos">'+eur(tot.ingreso)+'</b><small>al mes</small></div>':'')+'</div>';
+  keys.forEach(function(k){var g=G[k],lk=k==="__tr"?{n:"Transferencias",ico:"arrows-left-right",col:GROUPS.dinero}:groupLook(k);
+    g.rows.sort(function(a,b){return recMonthly(b.r)-recMonthly(a.r);});
+    h+='<div class="card recg" style="--gc:'+lk.col+'"><div class="rgh">'+tile(lk.ico,lk.col)+'<b>'+esc(lk.n)+'</b><span>'+eur(g.m)+'<small>/mes</small></span></div>'+
+      g.rows.map(function(o){var r=o.r,nx=nextDate(r,r.last||dayBefore(r.start||today())),nm=(r.n||r.c||"Transferencia").split(" - ");
+        return '<div class="recr'+(r.active?"":" off")+'" data-ri="'+o.i+'">'+(r.type==="transferencia"?tile("arrows-left-right",GROUPS.dinero):catIco(r.c))+
+          '<div class="rm"><b>'+esc(nm[0])+'</b><small>'+esc(nm[1]||r.c||"")+'</small><small class="rw">'+(r.active?(nx?'Próximo '+Number(nx.slice(8))+' '+MESES[+nx.slice(5,7)-1].slice(0,3).toLowerCase():''):'En pausa')+' · '+(r.freq==="anual"?'cada año':'día '+r.day)+' · '+esc(short(r.w))+(r.type==="transferencia"?" → "+esc(short(r.w2)):"")+'</small></div>'+
+          '<div class="ra '+(r.type==="ingreso"?"pos":"")+'">'+eur(Math.abs(Number(r.a)))+'</div></div>';}).join("")+'</div>';});
+  return h+'<button class="btn sec" id="addR">+ Nuevo recurrente</button>';
+}
+function renameCatAll(from,to){
+  if(from===to||!S.cats.some(function(c){return c.name===from;}))return [];
+  var changed=[],exists=S.cats.some(function(c){return c.name===to;});
+  Object.keys(S.alias).forEach(function(k){if(S.alias[k]===from)S.alias[k]=to;});S.alias[from]=to;delete S.alias[to];
+  TX.forEach(function(x){if(x.c===from){var r=clone(x);r.c=to;changed.push(r);}});
+  S.recurring.forEach(function(r){if(r.c===from)r.c=to;});
+  (S.budgets||[]).forEach(function(b){if(b.c===from)b.c=to;});
+  (S.ui.catRules||[]).forEach(function(q){if(q.to===from)q.to=to;});
+  if(exists)S.cats=S.cats.filter(function(c){return c.name!==from;});else S.cats.forEach(function(c){if(c.name===from){c.name=to;c.ico=null;}});
+  _cm={};return changed;
+}
+// 1.12: «Hogar» pasa a llamarse «Casa», «Compra de vehículo» pasa a «Coche» y la familia «Seguros e impuestos» se une a «Hogar»
+function migrate112(){
+  if(S.ui.mig112||!TX.length)return;
+  var ch=renameCatAll("Hogar","Casa").concat(renameCatAll("Compra de vehículo","Coche"));
+  S.cats.forEach(function(c){if(c.g==="facturas")c.g="casa";});
+  S.ui.mig112=true;commit(ch,[],true,true);
+}
 function seedRecurring(){
   if(S.ui.recSeed1||!TX.length)return;
   var w=(S.wallets.filter(function(x){return /openbank/i.test(x.name);})[0]||S.wallets.filter(function(x){return !x.hidden&&!x.inv;})[0]||{}).name;
@@ -123,11 +162,11 @@ function runRecurring(){
 // =================== ICONOS (baldosa de color + dibujo) ===================
 var ACC="#3DDC84";
 var GROUPS={comida:"#F5A04A",coche:"#5AA9F7",casa:"#2EC4B6",facturas:"#F2C94C",ocio:"#A98BFA",compras:"#F472B6",salud:"#F87171",personal:"#38BDF8",dinero:"#34D399",ingresos:"#3DDC84",otros:"#94A3B8"};
-var CATMAP=[ // [texto (minúsculas, sin tildes), dibujo, familia] — el orden importa: lo más concreto primero
+var CATMAP=[ ["negocio","briefcase","personal"],// [texto (minúsculas, sin tildes), dibujo, familia] — el orden importa: lo más concreto primero
  ["almuerzo","coffee","comida"],["merienda","coffee","comida"],["cafe","coffee","comida"],["comidas y cenas","fork-knife","comida"],["restaurante","fork-knife","comida"],["cena","fork-knife","comida"],["alimentacion","carrot","comida"],["supermercado","shopping-cart","comida"],
- ["gasolina","gas-pump","coche"],["mantenimiento de vehiculo","wrench","coche"],["compra de vehiculo","car-profile","coche"],["seguro vehiculo","shield-check","coche"],["vehiculo","car-profile","coche"],["coche","car-profile","coche"],["parking","road-horizon","coche"],["peaje","road-horizon","coche"],["taxi","taxi","coche"],["tren","train","coche"],["transporte","bus","coche"],
- ["hipoteca","key","casa"],["alquiler","key","casa"],["comunidad","buildings","casa"],["seguro de hogar","umbrella","casa"],["mobiliario","armchair","casa"],["hogar","house-line","casa"],
- ["electricidad","lightning","casa"],["luz","lightning","casa"],["agua","drop","casa"],["telefono","wifi-high","casa"],["internet","wifi-high","casa"],["plataforma","monitor-play","ocio"],["seguro de vida","heartbeat","facturas"],["impuesto","scales","facturas"],["tasas","scales","facturas"],["seguro","shield-check","facturas"],["factura","receipt","facturas"],
+ ["gasolina","gas-pump","coche"],["mantenimiento de vehiculo","wrench","coche"],["compra de vehiculo","car-profile","coche"],["coche","car-profile","coche"],["seguro vehiculo","shield-check","coche"],["vehiculo","car-profile","coche"],["coche","car-profile","coche"],["parking","road-horizon","coche"],["peaje","road-horizon","coche"],["taxi","taxi","coche"],["tren","train","coche"],["transporte","bus","coche"],
+ ["hipoteca","key","casa"],["alquiler","key","casa"],["comunidad","buildings","casa"],["seguro de hogar","umbrella","casa"],["mobiliario","armchair","casa"],["hogar","house-line","casa"],["casa","house","casa"],
+ ["electricidad","lightning","casa"],["luz","lightning","casa"],["agua","drop","casa"],["telefono","wifi-high","casa"],["internet","wifi-high","casa"],["plataforma","monitor-play","ocio"],["seguro de vida","heartbeat","casa"],["impuesto","scales","casa"],["tasas","scales","casa"],["seguro","shield-check","casa"],["factura","receipt","casa"],
  ["cine","film-strip","ocio"],["concierto","microphone-stage","ocio"],["videojuego","game-controller","ocio"],["fiesta","confetti","ocio"],["celebraci","confetti","ocio"],["falla","fire","ocio"],["viaje","airplane-tilt","ocio"],["libro","book-open","ocio"],["musica","music-notes","ocio"],["ocio","ticket","ocio"],
  ["ropa","t-shirt","compras"],["calzado","sneaker","compras"],["electronica","device-mobile","compras"],["online","package","compras"],["regalo","gift","compras"],["compra","shopping-bag","compras"],
  ["farmacia","pill","salud"],["dentista","tooth","salud"],["psicolog","heartbeat","salud"],["salud","first-aid","salud"],["medic","first-aid","salud"],["cuidado personal","scissors","salud"],["peluquer","scissors","salud"],["deporte","barbell","salud"],["gimnasio","barbell","salud"],
@@ -441,12 +480,22 @@ function txReport(rows){
   var ing=[],gas=[],net=[];
   ms.forEach(function(m){var ps=periodSum(B[m]||[]);ing.push(ps.ing);gas.push(ps.gas);net.push(ps.net);});
   var si2=ms.indexOf(tx.ref.slice(0,7));
-  h+='<div class="card"><h2>Mes a mes</h2><div class="leg"><span><i class="bi"></i>Ingresos</span><span><i class="bg"></i>Gastos</span></div>'+barChart({labels:ms.map(function(m){return mLab(m,12);}),sets:[{v:ing,cls:"bi"},{v:gas,cls:"bg"}],sel:si2>=0?si2:ms.length-1,
+  if(tx.mode==="año"&&tx.yv!=="m"){
+    var yr={};ALL().forEach(function(r){if(tx.w&&r.w!==tx.w)return;var y=r.f.slice(0,4);(yr[y]=yr[y]||[]).push(r);});
+    var ys=Object.keys(yr).sort(),yi=[],yg=[],yn=[];ys.forEach(function(y){var ps=periodSum(yr[y]);yi.push(ps.ing);yg.push(ps.gas);yn.push(ps.ing-ps.gas);});
+    var sy=ys.indexOf(tx.ref.slice(0,4));
+    h+='<div class="card"><h2>Año a año</h2><div class="seg sm" id="yv"><button data-yv="y" class="on">Por años</button><button data-yv="m">Meses de '+tx.ref.slice(0,4)+'</button></div><div class="leg"><span><i class="bi"></i>Ingresos</span><span><i class="bg"></i>Gastos</span></div>'+barChart({labels:ys.map(function(y){return "’"+y.slice(2);}),sets:[{v:yi,cls:"bi"},{v:yg,cls:"bg"}],sel:sy>=0?sy:ys.length-1,
+      info:function(i){var pv=i>0?yg[i-1]:null,dg=pv?((yg[i]-pv)/pv*100):null;return '<div class="r"><span>'+ys[i]+(ys[i]===today().slice(0,4)?' (en curso)':'')+'</span><b class="'+(yn[i]<0?"neg":"pos")+'">'+(yn[i]>0?"+":"")+eur0(yn[i])+'</b></div><div class="r mut"><span>Ingresos '+eur0(yi[i])+'</span><span>Gastos '+eur0(yg[i])+'</span></div>'+(dg!=null?'<div class="r mut"><span>Gasto frente a '+ys[i-1]+'</span><span class="'+(dg>0?"neg":"pos")+'">'+(dg>0?"+":"")+dg.toFixed(0)+' %</span></div>':'')+'<a data-go="y">Ver '+ys[i]+' ›</a>';},
+      go:function(i){tx.ref=ys[i]+"-01-01";renderTx();scrollTop0();}})+'</div>';
+    return h;
+  }
+  h+='<div class="card"><h2>Mes a mes</h2>'+(tx.mode==="año"?'<div class="seg sm" id="yv"><button data-yv="y">Por años</button><button data-yv="m" class="on">Meses de '+tx.ref.slice(0,4)+'</button></div>':'')+'<div class="leg"><span><i class="bi"></i>Ingresos</span><span><i class="bg"></i>Gastos</span></div>'+barChart({labels:ms.map(function(m){return mLab(m,12);}),sets:[{v:ing,cls:"bi"},{v:gas,cls:"bg"}],sel:si2>=0?si2:ms.length-1,
     info:function(i){return '<div class="r"><span>'+monthLabel(ms[i])+'</span><b class="'+(net[i]<0?"neg":"pos")+'">'+(net[i]>0?"+":"")+eur0(net[i])+'</b></div><div class="r mut"><span>Ingresos '+eur0(ing[i])+'</span><span>Gastos '+eur0(gas[i])+'</span></div><a data-go="m">Ir a '+monthLabel(ms[i]).toLowerCase()+' ›</a>';},
     go:function(i){tx.mode="mes";tx.ref=ms[i]+"-01";tx.day=null;renderTx();scrollTop0();}})+'</div>';
   return h;
 }
 
+document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("#yv [data-yv]");if(b){tx.yv=b.dataset.yv;renderTx();}});
 function shift(k){
   var d=new Date(tx.ref+"T12:00:00");tx.day=null;
   if(tx.mode==="dia")d.setDate(d.getDate()+k);
@@ -601,6 +650,15 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.12",d:"20 dic 2026",it:[
+  ["repeat","Recurrentes por familia","Agrupados por familia con su total al mes, y arriba lo que suman tus gastos fijos y tu inversión."],
+  ["house-line","Familia «Hogar»","Hipoteca, comunidad, seguros, luz, agua, internet, tasas e impuestos y «Casa» (antes «Hogar»), todo junto."],
+  ["car-profile","«Coche»","La compra del coche ya no es una categoría tan específica: se llama «Coche»."],
+  ["briefcase","Negocios con su icono","Ya no comparte símbolo con Ocio."],
+  ["magic-wand","Sugerencias al escribir","Al escribir la nota te propone movimientos parecidos; tócalo y se rellena todo."],
+  ["chart-bar","Año a año","En Transacciones › Informe › Año, abajo ves tus años comparados (o los meses del año, si prefieres)."],
+  ["scan-smiley","Face ID con un toque","En la pantalla de bloqueo, toca en cualquier sitio y salta Face ID."],
+  ["hand","Pantallas firmes","Ajustes y las ventanas ya no se mueven al arrastrar el dedo."]]},
  {v:"1.11",d:"19 dic 2026",it:[
   ["hand-tap","Responde a la primera","Las filas, avisos y botones reaccionan al primer toque, y deslizar entre pantallas ya no se dispara por error al tocar."],
   ["plus-circle","Añadir, más limpio","Sugerencias en una línea, fecha legible («Hoy», «Ayer» u «Otro»), nota y «Con» ordenados, sin marcos raros y con el cursor en su sitio. Las cuentas ya se ven enteras."],
@@ -694,7 +752,7 @@ function renderSet(){
   var g=S.cats.filter(function(c){return c.type===setCatType;}).sort(function(a,b){return (cnt[b.name]||0)-(cnt[a.name]||0);});
   x+='<div class="card"><h2>Categorías</h2><div class="set" id="catFix">'+tile("broom",ACC)+'<div class="nm">Ordenar categorías duplicadas<small>Junta las que son lo mismo y recoloca lo que está mal apuntado</small></div><div class="go">›</div></div>'+catRulesCard()+'<div class="seg"><button data-ct="gasto" class="'+(setCatType==="gasto"?"on":"")+'">Gastos</button><button data-ct="ingreso" class="'+(setCatType==="ingreso"?"on":"")+'">Ingresos</button></div>'+GROUP_DEF.filter(function(gr){return g.some(function(c){return catGroup(c.name)===gr.k;});}).map(function(gr){return '<div class="sgh">'+groupTile(gr.k)+'<b>'+esc(gr.n)+'</b></div>'+g.filter(function(c){return catGroup(c.name)===gr.k;}).map(function(c){return '<div class="set sub2" data-cat="'+esc(c.name)+'">'+catIco(c.name)+'<div class="nm">'+esc(c.name)+'<small>'+(cnt[c.name]||0)+' movimientos'+(c.hidden?" · oculta":"")+'</small></div><div class="go">›</div></div>';}).join("");}).join("")+'<button class="more" id="addC">+ Nueva categoría</button></div>';
     }else if(pg==="recurrentes"){
-  x+='<div class="card"><h2>Recurrentes</h2>'+(S.recurring.length?S.recurring.map(function(r,i){var nx=nextDate(r,r.last||dayBefore(r.start||today()));return '<div class="set" data-ri="'+i+'"><div style="font-size:20px">'+(r.type==="transferencia"?tile("arrows-left-right",GROUPS.dinero):catIco(r.c))+'</div><div class="nm">'+esc(r.n||r.c||"Transferencia")+'<small>'+eur(r.type==="gasto"?-r.a:r.a)+' · día '+r.day+(r.freq==="anual"?" de "+MESES[r.month-1].toLowerCase():" de cada mes")+' · '+esc(short(r.w))+(r.type==="transferencia"?" → "+esc(short(r.w2)):"")+(r.active?(nx?" · próximo "+nx.split("-").reverse().join("/"):""):" · pausado")+'</small></div><div class="go">›</div></div>';}).join(""):'<div class="empty">Ninguno todavía. Aquí van la nómina, la hipoteca, Indexa, Spotify…</div>')+'<button class="more" id="addR">+ Nuevo recurrente</button></div>';
+      x+=recByFamily();
     }else if(pg==="personas"){
   x+='<div class="card"><h2>Personas</h2><div class="pp">'+S.people.map(function(p,i){return '<button data-pi="'+i+'">'+esc(p)+' ✕</button>';}).join("")+'</div><div class="row2" style="margin-top:10px"><input id="newP" placeholder="Nombre (p. ej. Lau)"><button class="btn" style="margin:0;flex:0 0 90px" id="addP">Añadir</button></div><button class="more" id="contP">Elegir de mis contactos</button><div class="sub" style="margin:6px 0 0">En iPhone: en Contactos abre a la persona › Compartir contacto › Guardar en Archivos, y aquí eliges ese archivo. Solo se guarda el nombre.</div></div>';
     }else if(pg==="seguridad"){
@@ -835,7 +893,7 @@ var form=null;
 var GROUP_DEF=[
  {k:"comida",n:"Comida y bebida",ico:"fork-knife",t:"gasto"},
  {k:"coche",n:"Coche y transporte",ico:"car-profile",t:"gasto"},
- {k:"casa",n:"Casa",ico:"house-line",t:"gasto"},
+ {k:"casa",n:"Hogar",ico:"house-line",t:"gasto"},
  {k:"facturas",n:"Seguros e impuestos",ico:"shield-check",t:"gasto"},
  {k:"ocio",n:"Ocio y viajes",ico:"ticket",t:"gasto"},
  {k:"compras",n:"Compras y regalos",ico:"shopping-bag",t:"gasto"},
@@ -991,6 +1049,15 @@ function openAdd(e){
   each("#rD [data-d]",function(b){b.onclick=function(){$("fD").value=iso(new Date(Date.now()-(+b.dataset.d)*864e5));drawRows();drawSug();};});
   $("fD").onchange=function(){drawRows();drawSug();};
   $("fD").onfocus=$("fN").onfocus=function(){kp(false);};
+  $("fN").addEventListener("input",function(){var q=normN(this.value);if(q.length<2){drawSug();return;}
+    var ty=form.type==="transferencia"?null:form.type;
+    var m=templates().filter(function(t){if(ty&&(ty==="gasto")!==t.neg)return false;var n=normN(t.n);return n.indexOf(q)>=0||normN(t.c).indexOf(q)===0;}).map(function(t){var n=normN(t.n);
+      return {t:t,s:(n.indexOf(q)===0?30:0)+(n.split(" - ")[0]===q?20:0)+t.rows.filter(function(r){return r.f>=iso(new Date(Date.now()-120*864e5));}).length*2+t.n365*0.3};})
+      .sort(function(a,b){return b.s-a.s;}).filter(function(x){var k=x.t.c+"|"+normN(x.t.n);if(this[k])return false;this[k]=1;return true;},{}).slice(0,8);
+    sugs=m;var el=$("fSug");
+    el.innerHTML=m.length?'<div class="sugl">Parecidos que ya has apuntado</div><div class="sugs">'+m.map(function(x,i){return chipTpl(x,i,"sg");}).join("")+'</div>':'';
+    each("#fSug [data-sg]",function(b){b.onmousedown=function(ev){ev.preventDefault();};b.onclick=function(){applyTpl(sugs[+b.dataset.sg].t,false);$("fN").blur();drawSug();toast("Rellenado como la última vez · revisa el importe",2200);};});
+  });
   $("fN").onkeydown=function(ev){if(ev.key==="Enter"){ev.preventDefault();this.blur();}};
   if($("fDel"))$("fDel").onclick=function(){twoTap($("fDel"),"Toca otra vez para eliminar",function(){var ids=TX.filter(function(x){return x.id===e.id||(e.link&&x.link===e.link);}).map(function(x){return x.id;});commit([],ids,false);closeSheet();rerender();});};
   if($("fRestore"))$("fRestore").onclick=function(){var o=e.ml,r=clone(e);r.f=o.f;r.a=o.a;r.w=o.w;r.n=o.n;r.c=aliasOf(o.c);r.p=[];delete r.edited;r.t=r.a<0?(r.t==="gasto"||r.t==="ingreso"?"gasto":r.t):(r.t==="gasto"||r.t==="ingreso"?"ingreso":r.t);if(!S.cats.some(function(c){return c.name===r.c;}))S.cats.push({name:r.c,type:o.a<0?"gasto":"ingreso",icon:guessIcon(r.c),hidden:false});commit([r],[],true);closeSheet();rerender();};
@@ -1122,6 +1189,7 @@ function editCat(name){
       Object.keys(S.alias).forEach(function(k){if(S.alias[k]===name)S.alias[k]=n;});S.alias[name]=n;delete S.alias[n];Object.keys(S.alias).forEach(function(k){if(S.alias[k]===k)delete S.alias[k];});
       TX.forEach(function(x){if(x.c===name){var r=clone(x);r.c=n;changed.push(r);}});
       S.recurring.forEach(function(r){if(r.c===name)r.c=n;});
+      (S.budgets||[]).forEach(function(b){if(b.c===name)b.c=n;});(S.ui.catRules||[]).forEach(function(q){if(q.to===name)q.to=n;});
       if(exists)S.cats=S.cats.filter(function(x){return x.name!==name;});
     }
     var o=exists&&n!==name?exists:catObj(name);
@@ -1269,7 +1337,7 @@ var CAT_FIX=[
  {id:"ali",t:"merge",from:"Alimentación",to:"Supermercado",def:true,why:"Es lo mismo con dos nombres."},
  {id:"hog-upv",t:"move",from:"Hogar",re:"^matr[ií]cula",to:"Formación",def:true,why:"La matrícula de la UPV está en Hogar por error."},
  {id:"hog-tax",t:"move",from:"Hogar",re:"^(declaraci|certificado)",to:"Tasas e Impuestos",def:true,why:"Trámites (renta, certificados) que no son de la casa."},
- {id:"mob",t:"merge",from:"Mobiliario para el hogar",to:"Hogar",def:true,why:"Muebles, aire acondicionado y reformas: todo es casa."},
+ {id:"mob",t:"merge",from:"Mobiliario para el hogar",to:"Casa",def:true,why:"Muebles, aire acondicionado y reformas: todo es casa."},
  {id:"sal",t:"merge",from:"Salario neto",to:"Salario",def:true,why:"Desde mayo de 2026 la nómina se apunta como «Salario neto»: es la misma."},
  {id:"onl",t:"merge",from:"Online",to:"Compras",def:true,why:"«Online» es dónde compras (Amazon, AliExpress), no qué compras."},
  {id:"com-reg",t:"move",from:"Compras",re:"^regal",to:"Regalo",def:true,why:"Regalos apuntados como compras."},
@@ -1281,7 +1349,7 @@ var CAT_FIX=[
  {id:"veh-man",t:"move",from:"Vehículos",re:"^(limpieza|itv|baliza)",to:"Mantenimiento de vehículo",def:true,why:"Limpieza, ITV y accesorios."},
  {id:"veh-pea",t:"move",from:"Vehículos",re:"^peaje",to:"Parking y peajes",def:true,why:"Peajes."},
  {id:"veh-mon",t:"move",from:"Vehículos",re:"^monedas",to:"Parking y peajes",def:true,why:"Monedas para aparcar."},
- {id:"veh-cmp",t:"move",from:"Vehículos",re:"^compra",to:"Compra de vehículo",def:true,why:"La compra del Audi Q3 (precio, IVA y gastos). Con esto «Vehículos» se queda vacía y desaparece."},
+ {id:"veh-cmp",t:"move",from:"Vehículos",re:"^compra",to:"Coche",def:true,why:"La compra del Audi Q3 (precio, IVA y gastos). Con esto «Vehículos» se queda vacía y desaparece."},
  {id:"inv-lot",t:"move",from:"Inversión",re:"^(loter|d[eé]cimo|euromill)",to:"Ocio y entretenimiento",def:true,why:"La lotería es consumo, no inversión."}
 ];
 function catFixMatches(f,rows){var re=f.re?new RegExp(f.re):null;return rows.filter(function(r){return r.c===f.from&&(!re||re.test(normN(r.n)));});}
@@ -1433,6 +1501,7 @@ var gen=runRecurring();
 if(gen.length||setChanged)commit(gen,[],true);
 applyPriv();
 try{seedRecurring();}catch(e){}
+try{migrate112();}catch(e){}
 renderHome();
 if(S.ui.start==="tx"&&TX.length){go("tx");}
 send({op:"ready",n:TX.length});
