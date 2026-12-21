@@ -121,7 +121,8 @@ function recByFamily(){
           '<div class="ra '+(r.type==="ingreso"?"pos":"")+'">'+eur(Math.abs(Number(r.a)))+'</div></div>';}).join("")+'</div>';});
   return h+'<button class="btn sec" id="addR">+ Nuevo recurrente</button>';
 }
-function renameCatAll(from,to){
+function plRenameCat(from,to){if(!S.plan)return;[S.plan.base].concat(Object.keys(S.plan.months||{}).map(function(k){return S.plan.months[k];})).forEach(function(m){m.lines.forEach(function(l){if((l.cats||[]).indexOf(from)>=0){l.cats=l.cats.filter(function(c){return c!==from&&c!==to;}).concat([to]);}});});}
+function renameCatAll(from,to){plRenameCat(from,to);
   if(from===to||!S.cats.some(function(c){return c.name===from;}))return [];
   var changed=[],exists=S.cats.some(function(c){return c.name===to;});
   Object.keys(S.alias).forEach(function(k){if(S.alias[k]===from)S.alias[k]=to;});S.alias[from]=to;delete S.alias[to];
@@ -283,15 +284,15 @@ function budgetAlert(rows){
   if(msg)setTimeout(function(){toast(msg,4500);},1300);
 }
 function homeBudgets(){
-  var hp=homePlan();if(hp)return hp;
   if(!S.budgets||!S.budgets.length)return "";
   var ym=ymOf(today()),o=S.budgets.map(function(b,i){return {b:b,i:i,p:b.a?budSpent(b.c,ym)/b.a:0};}).sort(function(x,y){return y.p-x.p;}).slice(0,3);
   return '<div class="card" id="homeBud"><h2>Presupuestos de este mes</h2>'+o.map(function(x){return budRow(x.b,x.i,ym,true);}).join("")+'</div>';
 }
 
 // ================= PLAN DEL MES =================
-// Un «mes estándar» con tus importes de siempre; cada mes empieza como copia y lo ajustas a mano.
-// Lo único automático: a qué línea va cada gasto (por nota y categoría), y siempre se puede cambiar.
+// «Mes estándar» con tus importes de siempre; cada mes empieza como copia y lo ajustas.
+// Estructura (grupos, nombres, colores, orden, qué se descuenta) = común a todos los meses.
+// Importes y notas = de cada mes (o del estándar). Nada de esto lo toca una actualización.
 var PL_BLOCKS=[
  {k:"casa",n:"Casa",acc:"Bankinter · cuenta común",col:"#F59E42"},
  {k:"comida",n:"Comida",acc:"Revolut · cuenta común",col:"#F2C94C"},
@@ -300,6 +301,7 @@ var PL_BLOCKS=[
  {k:"gas",n:"Mis gastos",acc:"OpenBank",col:"#38BDF8"},
  {k:"nom",n:"Nómina",acc:"Bankinter · cuenta nómina",col:"#8B5CF6"},
  {k:"ind",n:"Personal",acc:"Revolut · individual",col:"#D946EF"}];
+var PL_COLORS=["#F59E42","#F2C94C","#2ED07A","#34D399","#38BDF8","#3B82F6","#8B5CF6","#D946EF","#F472B6","#F87171","#A3A3A3","#14B8A6"];
 var PL_SEED=[
  ["hip","Hipoteca","casa",310,["Factura hipoteca"]],
  ["ibi","IBI, seguro hogar y seguros de vida","casa",35,["Tasas e Impuestos","Factura seguro de hogar","Factura seguro de vida"]],
@@ -321,21 +323,31 @@ var PL_SEED=[
  ["spo","Spotify","gas",3.5,["Factura de plataformas"]],
  ["mov","Móvil, internet y tarjeta","nom",25,["Factura de teléfono e internet"]],
  ["rop","Ropa, ocio, regalos, dentista…","ind",29.93,["Ropa","Calzado","Regalo","Salud y bienestar","Compras","Cuidado personal","Electrónica","Videojuegos"]]];
-var plan={edit:false,view:"mes"};
+var plan={edit:null};
 function plCopy(o){return JSON.parse(JSON.stringify(o));}
-// importación inicial de tu Excel: mes estándar (columna D), enero y febrero de 2027 (columna G); diciembre de 2026 empieza como el estándar
+function plBlocks(){return (S.plan&&S.plan.blocks)||PL_BLOCKS;}
+// importación inicial de tu Excel (solo la primera vez; si ya hay plan, no se toca nunca)
 function planInit(){
-  if(S.plan||!TX.length)return;
+  if(S.plan){planMigrate();return;}
+  if(!TX.length)return;
   var base={inc:[{id:"nomi",n:"Nómina",a:2459.33,cats:["Salario","Salario neto"]}],lines:PL_SEED.map(function(q){return {id:q[0],n:q[1],b:q[2],a:q[3],cats:q[4]||[],kw:q[5]||[],ap:!!q[6]};})};
   function month(ov,inc,notes){var m=plCopy(base);m.lines.forEach(function(l){if(ov[l.id]!=null)l.a=ov[l.id];if(notes&&notes[l.id])l.note=notes[l.id];});if(inc)m.inc=m.inc.concat(inc);return m;}
-  S.plan={v:1,base:base,months:{},assign:{},learn:{}};
+  S.plan={v:2,blocks:plCopy(PL_BLOCKS),base:base,months:{},assign:{},learn:{}};
   S.plan.months["2026-12"]=plCopy(base);
   S.plan.months["2027-01"]=month({aho:1200,alm:36,seg:0,gso:120,rop:416.73},[{id:"extra",n:"Paga extra",a:737.8,cats:[]}],{rop:"Psicólogo 85 · Regalo Lau 100 · Regalo papás 100 · Regalo Rafa 50 · Cumple papá 35 · Regalo tío 20 · Gastos de diciembre 60"});
   S.plan.months["2027-02"]=month({cen:200,alm:36,seg:0,gso:120,rop:328.93},null,{rop:"Psicólogo 85 · Regalo Lau 100 · Regalo mamá 40"});
   commit([],[],true,true);
 }
+// migraciones: solo AÑADEN lo que falte; nunca cambian importes, nombres ni asignaciones tuyas
+function planMigrate(){
+  var P=S.plan,ch=false;
+  if(!P.blocks){P.blocks=plCopy(PL_BLOCKS);ch=true;}
+  if(!P.assign){P.assign={};ch=true;}if(!P.learn){P.learn={};ch=true;}if(!P.months){P.months={};ch=true;}
+  if((P.v||1)<2){P.v=2;ch=true;}
+  if(ch)commit([],[],true,true);
+}
 function planOf(ym){return S.plan&&S.plan.months[ym]||null;}
-function plBlock(k){return PL_BLOCKS.filter(function(b){return b.k===k;})[0]||{k:k,n:"Otros",acc:"",col:"#94A3B8"};}
+function plBlock(k){return plBlocks().filter(function(b){return b.k===k;})[0]||{k:k,n:"Sin grupo",acc:"",col:"#94A3B8"};}
 function plExists(P,id){return id==="__imp"||id==="__aho"||P.lines.some(function(l){return l.id===id;});}
 function plLineFor(r,P){
   if(!P)return null;
@@ -350,139 +362,203 @@ function planCalc(ym){
   var P=planOf(ym);if(!P)return null;
   var L={};P.lines.forEach(function(l){L[l.id]={l:l,spent:0,tx:[]};});
   L.__imp={l:{id:"__imp",n:"Imprevistos del mes"},spent:0,tx:[]};L.__aho={l:{id:"__aho",n:"Sale del ahorro"},spent:0,tx:[]};
-  var xinc=0,xincTx=[],incTx=[],incRec=0;
+  var xinc=0,xincTx=[],incTx=[];
   ALL().forEach(function(r){if(ymOf(r.f)!==ym)return;
     if(plIsExp(r)){var o=L[plLineFor(r,P)]||L.__imp;o.spent+=-r.a;o.tx.push(r);}
     else if(r.t==="ingreso"){var a=S.plan.assign[r.id],isPl=P.inc.some(function(i){return (i.cats||[]).indexOf(r.c)>=0;});
-      if(a==="__noinc")return;if(a==="__xinc"||(!a&&!isPl)){xinc+=r.a;xincTx.push(r);}else{incRec+=r.a;incTx.push(r);}}});
-  var incPlan=0,planned=0,gastado=L.__imp.spent,pending=0,out=Math.max(0,L.__imp.spent);
+      if(a==="__noinc")return;if(a==="__xinc"||(!a&&!isPl)){xinc+=r.a;xincTx.push(r);}else incTx.push(r);}});
+  var incPlan=0,planned=0,gastado=L.__imp.spent,pending=0,out=Math.max(0,L.__imp.spent),apart=0,over=Math.max(0,L.__imp.spent),byB={};
   P.inc.forEach(function(i){incPlan+=Number(i.a)||0;});
-  P.lines.forEach(function(l){var o=L[l.id];planned+=Number(l.a)||0;if(l.ap){out+=l.a;return;}gastado+=o.spent;pending+=Math.max(0,l.a-o.spent);out+=Math.max(l.a,o.spent);});
-  return {ym:ym,P:P,L:L,incPlan:incPlan,planned:planned,porAsignar:incPlan-planned,xinc:xinc,xincTx:xincTx,incTx:incTx,incRec:incRec,gastado:gastado,pending:pending,imp:L.__imp.spent,aho:L.__aho.spent,result:incPlan+xinc-out};
+  P.lines.forEach(function(l){var o=L[l.id];planned+=Number(l.a)||0;var bb=byB[l.b]=byB[l.b]||{plan:0,done:0};bb.plan+=l.a;
+    if(l.ap){out+=l.a;apart+=l.a;bb.done+=l.a;return;}
+    gastado+=o.spent;pending+=Math.max(0,l.a-o.spent);out+=Math.max(l.a,o.spent);bb.done+=Math.min(o.spent,l.a);over+=Math.max(0,o.spent-l.a);});
+  return {ym:ym,P:P,L:L,incPlan:incPlan,planned:planned,porAsignar:incPlan-planned,xinc:xinc,xincTx:xincTx,incTx:incTx,gastado:gastado,pending:pending,apart:apart,over:over,byB:byB,imp:L.__imp.spent,aho:L.__aho.spent,result:incPlan+xinc-out};
 }
 function plLineName(P,id){if(id==="__imp")return "Imprevistos del mes";if(id==="__aho")return "Sale del ahorro";var l=P&&P.lines.filter(function(x){return x.id===id;})[0];return l?l.n:"—";}
 function plLineColor(P,id){if(id==="__imp")return "#F2C94C";if(id==="__aho")return "#2ED07A";var l=P&&P.lines.filter(function(x){return x.id===id;})[0];return l?plBlock(l.b).col:"#94A3B8";}
 function plOptions(P,cur){
-  return PL_BLOCKS.map(function(b){var ls=P.lines.filter(function(l){return l.b===b.k&&!l.ap;});if(!ls.length)return "";
+  return plBlocks().map(function(b){var ls=P.lines.filter(function(l){return l.b===b.k&&!l.ap;});if(!ls.length)return "";
     return '<optgroup label="'+esc(b.n)+'">'+ls.map(function(l){return '<option value="'+l.id+'"'+(cur===l.id?" selected":"")+'>'+esc(l.n)+'</option>';}).join("")+'</optgroup>';}).join("")+
     '<optgroup label="Fuera del plan"><option value="__imp"'+(cur==="__imp"?" selected":"")+'>⚠️ Imprevistos del mes</option><option value="__aho"'+(cur==="__aho"?" selected":"")+'>🟢 Sale del ahorro</option></optgroup>';
 }
 function plPct(ym){if(ym!==ymOf(today()))return null;var d=new Date(),n=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();return d.getDate()/n*100;}
-function plRow(l,o,ym,edit){
+function plState(sp,a){if(a<=0)return sp>0?"bad":"none";var p=sp/a;return p>1.0001?"bad":p>=0.85?"warn":"ok";}
+function plRow(l,o,ym){
   var sp=o.spent,over=!l.ap&&sp>l.a+0.004,pct=l.a>0?Math.min(100,sp/l.a*100):(sp>0?100:0),dp=plPct(ym);
-  if(edit)return '<div class="pll ed"><div class="plt"><span>'+esc(l.n)+'</span><label class="plin"><input inputmode="decimal" data-pa="'+l.id+'" value="'+fmtIn(l.a)+'">€</label></div></div>';
   return '<div class="pll'+(over?" over":"")+(l.ap?" ap":"")+'" data-pl="'+l.id+'"><div class="plt"><span>'+esc(l.n)+'</span><b>'+(l.ap?'<small>se aparta</small> '+eur(l.a):eur(sp)+'<small> / '+eur(l.a)+'</small>')+'</b></div>'+
     (l.ap?'':'<div class="plbr"><i style="width:'+pct.toFixed(1)+'%"></i>'+(dp!=null&&l.a>0?'<s style="left:'+dp.toFixed(1)+'%"></s>':'')+'</div><div class="plx">'+(over?'<span class="neg">Te has pasado '+eur(sp-l.a)+'</span>':l.a>0?(Math.abs(l.a-sp)<0.01?'<span class="pos">✓ Completo</span>':'Quedan '+eur(l.a-sp)):(sp>0?'':'No toca este mes'))+(o.tx.length?' · '+o.tx.length+' mov.':'')+(l.note?'<em>'+esc(l.note)+'</em>':'')+'</div>')+'</div>';
+}
+// planificado frente a lo que llevas: barra con los colores de cada grupo
+function plStack(C){
+  var tot=Math.max(C.planned,C.gastado+C.apart),done=C.gastado+C.apart,segs="";
+  plBlocks().forEach(function(b){var x=C.byB[b.k];if(x&&x.done>0.004)segs+='<i style="width:'+(x.done/tot*100).toFixed(2)+'%;background:'+b.col+'"></i>';});
+  if(C.over>0.004)segs+='<i class="ov" style="width:'+(C.over/tot*100).toFixed(2)+'%"></i>';
+  var dp=plPct(C.ym);
+  return '<div class="plst"><div class="plstt"><span>Llevas <b>'+eur0(done)+'</b> de <b>'+eur0(C.planned)+'</b> planificados</span><em>'+(C.planned?Math.round(done/C.planned*100):0)+' %</em></div><div class="plstb">'+segs+(dp!=null?'<s style="left:'+(dp*C.planned/tot).toFixed(1)+'%"></s>':'')+'</div>'+
+    '<div class="plstl">'+plBlocks().filter(function(b){return C.byB[b.k];}).map(function(b){var x=C.byB[b.k];return '<span><i style="background:'+b.col+'"></i>'+esc(b.n)+' '+eur0(x.done)+'/'+eur0(x.plan)+'</span>';}).join("")+(C.over>0.004?'<span><i class="ov"></i>Excesos '+eur0(C.over)+'</span>':'')+'</div></div>';
 }
 function plResHTML(C,ym){
   var r=C.result,ok=r>=-0.004,past=ym<ymOf(today());
   return '<div class="l">'+(past?(ok?"Te sobró":"Te faltó"):(ok?"Te sobrarán ≈":"Te faltarán ≈"))+'</div><div class="big '+(ok?"pos":"neg")+'">'+eur(Math.abs(r))+'</div>'+
-    '<div class="plk"><div><span>Ingresos</span><b>'+eur0(C.incPlan+C.xinc)+'</b></div><div><span>Gastado</span><b>'+eur0(C.gastado)+'</b></div><div><span>Pendiente</span><b>'+eur0(C.pending)+'</b></div></div>'+
+    '<div class="plk"><div><span>Ingresos</span><b>'+eur0(C.incPlan+C.xinc)+'</b></div><div><span>Gastado</span><b>'+eur0(C.gastado)+'</b></div><div><span>Pendiente</span><b>'+eur0(C.pending)+'</b></div></div>'+plStack(C)+
     (C.imp>0.004?'<div class="plnote">⚠️ '+eur(C.imp)+' en imprevistos</div>':'')+(C.aho>0.004?'<div class="plnote">🟢 '+eur(C.aho)+' salen del ahorro (no cuentan aquí)</div>':'')+
     (Math.abs(C.porAsignar)>0.004?'<div class="plwarn">'+(C.porAsignar>0?'Te quedan '+eur(C.porAsignar)+' sin asignar en el plan':'Planificas '+eur(-C.porAsignar)+' más de lo que ingresas')+'</div>':'<div class="plok">Todo el ingreso tiene destino ✓</div>');
 }
 function renderPlan(){
   var ym=bud.ym,h=hdr('Plan');
-  if(plan.view==="base"){$("v-bud").innerHTML=h+planBaseHTML();bindPlanBase();return;}
+  if(plan.edit){$("v-bud").innerHTML=h+planEditHTML(ym);bindPlanEdit(ym);return;}
   h+='<div class="navr"><button id="bp">‹</button><div class="lbl">'+monthLabel(ym)+'</div><button id="bn">›</button></div><div class="pcont">';
   var C=planCalc(ym);
   if(!C){var prev=planOf(addMonths(ym,-1));
     h+='<div class="card plnew">'+tile("target",ACC)+'<b>Aún no hay plan para '+esc(monthLabel(ym).toLowerCase())+'</b><div class="sub">Empieza con los importes de tu mes estándar y luego ajusta lo que cambie este mes.</div><button class="btn" id="plNew">Crear desde el mes estándar</button>'+(prev?'<button class="btn sec" id="plCopy">Copiar el de '+esc(monthLabel(addMonths(ym,-1)).toLowerCase())+'</button>':'')+'</div>';
-    h+='<button class="more" id="plBase2">'+ICO("star")+' Ver el mes estándar</button>';
+    h+='<button class="more" id="plBase">'+ICO("star")+' Ajustar mes estándar</button>';
   } else {
     h+='<div class="card plres" id="plRes">'+plResHTML(C,ym)+'</div>';
-    h+='<div class="plbar"><button class="chip'+(plan.edit?" on":"")+'" id="plEd">'+ICO(plan.edit?"check":"pencil-simple")+(plan.edit?"Hecho":"Ajustar este mes")+'</button><button class="chip" id="plBase">'+ICO("star")+'Mes estándar</button></div>';
-    PL_BLOCKS.concat([{k:"__x"}]).forEach(function(b){var ls=C.P.lines.filter(function(l){return b.k==="__x"?!PL_BLOCKS.some(function(x){return x.k===l.b;}):l.b===b.k;});if(!ls.length)return;var bb=plBlock(b.k),bp=0,bs=0;
+    h+='<div class="plbar"><button class="chip" id="plEd">'+ICO("pencil-simple")+'Ajustar este mes</button><button class="chip" id="plBase">'+ICO("star")+'Ajustar mes estándar</button></div>';
+    plBlocks().concat([{k:"__x"}]).forEach(function(b){var ls=C.P.lines.filter(function(l){return b.k==="__x"?!plBlocks().some(function(x){return x.k===l.b;}):l.b===b.k;});if(!ls.length)return;var bb=plBlock(b.k),bp=0,bs=0;
       ls.forEach(function(l){bp+=l.a;bs+=l.ap?l.a:C.L[l.id].spent;});
-      h+='<div class="card plb" style="--bc:'+bb.col+'"><div class="plbh"><i></i><div><b>'+esc(bb.n)+'</b><small>'+esc(bb.acc)+'</small></div><span>'+eur0(bs)+' <small>/ '+eur0(bp)+'</small></span></div>'+ls.map(function(l){return plRow(l,C.L[l.id],ym,plan.edit);}).join("")+'</div>';});
+      h+='<div class="card plb" style="--bc:'+bb.col+'"><div class="plbh"><i></i><div><b>'+esc(bb.n)+'</b><small>'+esc(bb.acc||"")+'</small></div><span>'+eur0(bs)+' <small>/ '+eur0(bp)+'</small></span></div>'+ls.map(function(l){return plRow(l,C.L[l.id],ym);}).join("")+'</div>';});
     h+='<div class="card plb plsp" style="--bc:#F2C94C"><div class="plbh"><i></i><div><b>Fuera del plan</b><small>Lo que no estaba previsto</small></div><span>'+eur0(C.imp+C.aho)+'</span></div>'+
       '<div class="pll" data-pl="__imp"><div class="plt"><span>⚠️ Imprevistos del mes</span><b>'+eur(C.imp)+'</b></div><div class="plx">Salen del dinero de este mes'+(C.L.__imp.tx.length?' · '+C.L.__imp.tx.length+' mov.':'')+'</div></div>'+
       '<div class="pll" data-pl="__aho"><div class="plt"><span>🟢 Sale del ahorro</span><b>'+eur(C.aho)+'</b></div><div class="plx">No cuentan en el mes; restan de tu ahorro'+(C.L.__aho.tx.length?' · '+C.L.__aho.tx.length+' mov.':'')+'</div></div></div>';
     h+='<div class="card"><h2>Ingresos del mes</h2>'+C.P.inc.map(function(i){var got=C.incTx.filter(function(r){return (i.cats||[]).indexOf(r.c)>=0;});
-        return plan.edit?'<div class="pll ed"><div class="plt"><span>'+esc(i.n)+'</span><label class="plin"><input inputmode="decimal" data-pi="'+i.id+'" value="'+fmtIn(i.a)+'">€</label></div></div>':
-          '<div class="pli"><span>'+esc(i.n)+'</span><b>'+eur(i.a)+'</b>'+(got.length?'<small class="pos">✓ cobrado</small>':'')+'</div>';}).join("")+
+        return '<div class="pli"><span>'+esc(i.n)+'</span><b>'+eur(i.a)+'</b>'+(got.length?'<small class="pos">✓ cobrado</small>':'')+'</div>';}).join("")+
       C.xincTx.map(function(r){return '<div class="pli x"><span>'+esc((r.n||r.c).split(" - ")[0])+'<small>'+esc(r.c)+' · no previsto</small></span><b class="pos">+'+eur(r.a)+'</b><select class="plmv" data-mi="'+r.id+'"><option value="__xinc">Suma este mes</option><option value="__noinc">No contar</option></select></div>';}).join("")+'</div>';
-    if(plan.edit)h+='<button class="btn sec" id="plAdd">+ Añadir línea a este mes</button><button class="btn sec" id="plReset">Volver a los importes del mes estándar</button>';
   }
   $("v-bud").innerHTML=h+'</div>';
   $("bp").onclick=function(){turnBud(-1);};$("bn").onclick=function(){turnBud(1);};
-  if($("plNew"))$("plNew").onclick=function(){S.plan.months[ym]=plCopy(S.plan.base);commit([],[],true,true);renderPlan();toast("Plan creado ✓ · ajústalo con «Ajustar este mes»",3000);};
+  if($("plNew"))$("plNew").onclick=function(){S.plan.months[ym]=plCopy({inc:S.plan.base.inc,lines:S.plan.base.lines});commit([],[],true,true);renderPlan();toast("Plan creado ✓",2200);};
   if($("plCopy"))$("plCopy").onclick=function(){var p=plCopy(planOf(addMonths(ym,-1)));p.lines.forEach(function(l){delete l.note;});S.plan.months[ym]=p;commit([],[],true,true);renderPlan();toast("Plan copiado ✓");};
-  if($("plBase"))$("plBase").onclick=function(){plan.view="base";plan.edit=false;renderPlan();scrollTop0();};
-  if($("plBase2"))$("plBase2").onclick=function(){plan.view="base";renderPlan();scrollTop0();};
-  if($("plEd"))$("plEd").onclick=function(){plan.edit=!plan.edit;renderPlan();};
-  if($("plAdd"))$("plAdd").onclick=function(){plNewLine(ym);};
-  if($("plReset"))$("plReset").onclick=function(){var el=this;twoTap(el,"Toca otra vez: se pierden los ajustes de este mes",function(){S.plan.months[ym]=plCopy(S.plan.base);commit([],[],true,true);renderPlan();toast("Importes del mes estándar ✓");});};
-  each("#v-bud [data-pa]",function(inp){inp.onchange=function(){var v=parseEur(inp.value);if(isNaN(v))v=0;var P=planOf(ym);P.lines.forEach(function(l){if(l.id===inp.dataset.pa)l.a=Math.round(v*100)/100;});inp.value=fmtIn(v);commit([],[],true,true);var C2=planCalc(ym);$("plRes").innerHTML=plResHTML(C2,ym);};});
-  each("#v-bud [data-pi]",function(inp){inp.onchange=function(){var v=parseEur(inp.value);if(isNaN(v))v=0;planOf(ym).inc.forEach(function(i){if(i.id===inp.dataset.pi)i.a=Math.round(v*100)/100;});inp.value=fmtIn(v);commit([],[],true,true);$("plRes").innerHTML=plResHTML(planCalc(ym),ym);};});
+  if($("plEd"))$("plEd").onclick=function(){plan.edit="mes";plSwap();};
+  if($("plBase"))$("plBase").onclick=function(){plan.edit="base";plSwap();};
   each("#v-bud [data-mi]",function(s){s.value=S.plan.assign[s.dataset.mi]==="__noinc"?"__noinc":"__xinc";s.onchange=function(){S.plan.assign[s.dataset.mi]=s.value;commit([],[],true,true);renderPlan();};});
-  each("#v-bud .pll[data-pl]",function(el){el.onclick=function(){plLineSheet(ym,el.dataset.pl);};});
+  each("#v-bud .pll[data-pl]",function(el){el.onclick=function(){plLineSheet(ym,el.dataset.pl,"mes");};});
   bindSearch("#v-bud");
 }
-// hoja de una línea: importe de este mes, qué se descuenta aquí y sus movimientos (con «mover a»)
-function plLineSheet(ym,id){
-  var C=planCalc(ym),P=C.P,o=C.L[id],l=o.l,sp=id==="__imp"||id==="__aho",bl=sp?null:S.plan.base.lines.filter(function(x){return x.id===id;})[0];
-  var cats=Object.keys(catCounts()).sort();
-  var h='';
+// cambio entre ver y ajustar: fundido corto, sin saltos
+function plSwap(){var v=$("v-bud");v.classList.add("plfade");setTimeout(function(){renderPlan();scrollTop0();v.classList.remove("plfade");v.classList.add("plin");setTimeout(function(){v.classList.remove("plin");},380);},140);}
+function plTarget(ym){return plan.edit==="base"?S.plan.base:planOf(ym);}
+// estructura común: nombre, grupo, qué se descuenta y orden se copian al estándar y a todos los meses
+function plSyncStructure(src){
+  var ord={};src.lines.forEach(function(l,i){ord[l.id]=i;});
+  var by={};src.lines.forEach(function(l){by[l.id]=l;});
+  [S.plan.base].concat(Object.keys(S.plan.months).map(function(k){return S.plan.months[k];})).forEach(function(m){if(m===src)return;
+    m.lines.forEach(function(x){var s=by[x.id];if(s){x.n=s.n;x.b=s.b;x.cats=(s.cats||[]).slice();x.kw=(s.kw||[]).slice();x.ap=!!s.ap;}});
+    m.lines=m.lines.map(function(x,i){return {x:x,i:i};}).sort(function(a,b){var oa=ord[a.x.id],ob=ord[b.x.id];if(oa==null&&ob==null)return a.i-b.i;if(oa==null)return 1;if(ob==null)return -1;return oa-ob;}).map(function(o){return o.x;});});
+}
+function plSumHTML(T){var inc=T.inc.reduce(function(s,i){return s+(Number(i.a)||0);},0),pl=T.lines.reduce(function(s,l){return s+(Number(l.a)||0);},0),pa=inc-pl;
+  return '<div><span>Ingresos</span><b>'+eur(inc)+'</b></div><div><span>Planificado</span><b>'+eur(pl)+'</b></div><div class="'+(Math.abs(pa)<0.005?"ok":"bad")+'"><span>'+(pa>=-0.004?"Sin asignar":"Te pasas")+'</span><b>'+eur(Math.abs(pa))+'</b></div>';}
+function planEditHTML(ym){
+  var base=plan.edit==="base",T=plTarget(ym);
+  var h='<div class="pled-top"><div><b>'+(base?'Ajustar mes estándar':'Ajustar '+esc(monthLabel(ym).toLowerCase()))+'</b><small>'+(base?'Los meses nuevos empiezan con estos importes; los ya creados no cambian.':'Importes y notas: solo este mes.')+' Nombres, grupos, colores y orden: en todos los meses.</small></div><button class="btn sm" id="plDone">Hecho</button></div>';
+  h+='<div class="card plsum" id="plSum">'+plSumHTML(T)+'</div>';
+  h+='<div class="card pledc"><div class="pledh"><b>Ingresos</b></div>'+T.inc.map(function(i){return '<div class="pll ed"><input class="plnm" data-in="'+i.id+'" value="'+esc(i.n)+'"><label class="plin"><input inputmode="decimal" data-ia="'+i.id+'" value="'+fmtIn(i.a)+'">€</label><button class="plx2" data-idel="'+i.id+'" aria-label="Quitar">'+ICO("trash")+'</button></div>';}).join("")+'<button class="pladd" id="plAddInc">'+ICO("plus-bold")+'Ingreso</button></div>';
+  h+='<div id="plBlocks">'+plBlocks().map(function(b){var ls=T.lines.filter(function(l){return l.b===b.k;}),tot=ls.reduce(function(s,l){return s+l.a;},0);
+    return '<div class="card plb ed" data-bk="'+b.k+'" style="--bc:'+b.col+'"><div class="plbh"><span class="drg bdrg" aria-label="Mover grupo">'+'<svg class="grip" viewBox="0 0 12 18"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg>'+'</span><button class="plbcol" data-bcol="'+b.k+'"><i></i></button><button class="plbn" data-bed="'+b.k+'"><b>'+esc(b.n)+'</b><small>'+esc(b.acc||"Sin cuenta")+'</small></button><span class="plbt">'+eur0(tot)+'</span></div>'+
+      '<div class="plrows" data-bk="'+b.k+'">'+ls.map(function(l){return '<div class="pll ed" data-id="'+l.id+'"><span class="drg ldrg" aria-label="Mover">'+'<svg class="grip" viewBox="0 0 12 18"><circle cx="3" cy="3" r="1.6"/><circle cx="9" cy="3" r="1.6"/><circle cx="3" cy="9" r="1.6"/><circle cx="9" cy="9" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/></svg>'+'</span><button class="pln" data-le="'+l.id+'"><span>'+esc(l.n)+'</span><small>'+esc(plMapTxt(l))+'</small></button><label class="plin"><input inputmode="decimal" data-pa="'+l.id+'" value="'+fmtIn(l.a)+'">€</label></div>';}).join("")+
+      '<button class="pladd" data-addl="'+b.k+'">'+ICO("plus-bold")+'Línea</button></div></div>';}).join("")+'</div>';
+  h+='<button class="btn sec" id="plAddBlk">'+ICO("plus-bold")+' Nuevo grupo</button>';
+  if(!base)h+='<button class="btn sec" id="plReset">Volver a los importes del mes estándar</button>';
+  return h;
+}
+function plMapTxt(l){if(l.ap)return "Se aparta (no lleva gastos)";var c=(l.cats||[]).length,k=(l.kw||[]).filter(Boolean);return (c?c+" categoría"+(c===1?"":"s"):"")+(c&&k.length?" · ":"")+(k.length?"notas: "+k.join(", "):"")||"Sin asignar gastos";}
+function bindPlanEdit(ym){
+  var T=plTarget(ym);
+  function sum(){var el=$("plSum");if(el)el.innerHTML=plSumHTML(T);}
+  function save(struct){if(struct)plSyncStructure(T);commit([],[],true,true);}
+  $("plDone").onclick=function(){plan.edit=null;plSwap();};
+  each("#v-bud [data-pa]",function(inp){inp.onchange=function(){var v=parseEur(inp.value);if(isNaN(v))v=0;T.lines.forEach(function(l){if(l.id===inp.dataset.pa)l.a=Math.round(v*100)/100;});inp.value=fmtIn(v);save();sum();var card=inp.closest(".plb"),t=card&&card.querySelector(".plbt");if(t){var k=card.dataset.bk;t.textContent=eur0(T.lines.filter(function(l){return l.b===k;}).reduce(function(s,l){return s+l.a;},0));}};});
+  each("#v-bud [data-ia]",function(inp){inp.onchange=function(){var v=parseEur(inp.value);if(isNaN(v))v=0;T.inc.forEach(function(i){if(i.id===inp.dataset.ia)i.a=Math.round(v*100)/100;});inp.value=fmtIn(v);save();sum();};});
+  each("#v-bud [data-in]",function(inp){inp.onchange=function(){T.inc.forEach(function(i){if(i.id===inp.dataset.in)i.n=inp.value.trim()||i.n;});save();};});
+  each("#v-bud [data-idel]",function(b){b.onclick=function(){var el=this;twoTap(el,"¿Quitar?",function(){T.inc=T.inc.filter(function(i){return i.id!==b.dataset.idel;});save();renderPlan();});};});
+  $("plAddInc").onclick=function(){T.inc.push({id:"i"+uid().slice(0,8),n:"Otro ingreso",a:0,cats:[]});save();renderPlan();setTimeout(function(){var x=document.querySelectorAll("#v-bud [data-in]");if(x.length)x[x.length-1].select();},60);};
+  each("#v-bud [data-le]",function(b){b.onclick=function(){plLineSheet(ym,b.dataset.le,plan.edit);};});
+  each("#v-bud [data-addl]",function(b){b.onclick=function(){var l={id:"l"+uid().slice(0,8),n:"Nueva línea",b:b.dataset.addl,a:0,cats:[],kw:[]};T.lines.push(l);
+    if(plan.edit==="base"){/* solo en el estándar */}save(true);renderPlan();plLineSheet(ym,l.id,plan.edit,true);};});
+  each("#v-bud [data-bed]",function(b){b.onclick=function(){plBlockSheet(ym,b.dataset.bed);};});
+  each("#v-bud [data-bcol]",function(b){b.onclick=function(){plBlockSheet(ym,b.dataset.bcol);};});
+  $("plAddBlk").onclick=function(){var used=plBlocks().map(function(x){return x.col;}),col=PL_COLORS.filter(function(c){return used.indexOf(c)<0;})[0]||PL_COLORS[0];
+    var b={k:"g"+uid().slice(0,6),n:"Nuevo grupo",acc:"",col:col};S.plan.blocks.push(b);save();renderPlan();plBlockSheet(ym,b.k,true);};
+  if($("plReset"))$("plReset").onclick=function(){var el=this;twoTap(el,"Toca otra vez: se pierden los importes de este mes",function(){var m=planOf(ym),by={};S.plan.base.lines.forEach(function(l){by[l.id]=l.a;});m.lines.forEach(function(l){if(by[l.id]!=null)l.a=by[l.id];});m.inc=plCopy(S.plan.base.inc);save();renderPlan();toast("Importes del mes estándar ✓");});};
+  // arrastrar líneas (también a otro grupo) y grupos
+  each("#v-bud .ldrg",function(hd){plDrag(hd,hd.closest(".pll"),{items:function(){return [].slice.call(document.querySelectorAll("#v-bud .plrows .pll.ed"));},zones:function(){return [].slice.call(document.querySelectorAll("#v-bud .plrows"));},
+    end:function(){var ord=[];each("#v-bud .plrows",function(z){var k=z.dataset.bk;[].forEach.call(z.querySelectorAll(".pll.ed"),function(r){ord.push({id:r.dataset.id,b:k});});});
+      var by={};T.lines.forEach(function(l){by[l.id]=l;});var nl=[];ord.forEach(function(o){var l=by[o.id];if(l){l.b=o.b;nl.push(l);delete by[o.id];}});Object.keys(by).forEach(function(k){nl.push(by[k]);});T.lines=nl;save(true);
+      each("#v-bud .plb.ed",function(card){var k=card.dataset.bk,t=card.querySelector(".plbt");if(t)t.textContent=eur0(T.lines.filter(function(l){return l.b===k;}).reduce(function(s,l){return s+l.a;},0));});}});});
+  each("#v-bud .bdrg",function(hd){plDrag(hd,hd.closest(".plb"),{items:function(){return [].slice.call(document.querySelectorAll("#plBlocks > .plb"));},
+    end:function(){var ks=[].map.call(document.querySelectorAll("#plBlocks > .plb"),function(c){return c.dataset.bk;});S.plan.blocks.sort(function(a,b){return ks.indexOf(a.k)-ks.indexOf(b.k);});save();}});});
+}
+// arrastrar con el dedo: el elemento sigue al dedo y los demás se apartan con suavidad
+function plDrag(handle,item,o){
+  handle.addEventListener("pointerdown",function(ev){
+    if(ev.button>0)return;ev.preventDefault();var pid=ev.pointerId;
+    var main=$("main"),r0=item.getBoundingClientRect(),grab=ev.clientY-r0.top,y=ev.clientY,t=0,tick=null;
+    item.classList.add("drag");document.body.classList.add("dragging");
+    function flip(fn){var sib=o.items().filter(function(x){return x!==item;}),before=sib.map(function(x){return x.getBoundingClientRect().top;});fn();
+      sib.forEach(function(x,i){var d=before[i]-x.getBoundingClientRect().top;if(Math.abs(d)>0.5){x.style.transition="none";x.style.transform="translateY("+d+"px)";requestAnimationFrame(function(){x.style.transition="transform .26s var(--ease)";x.style.transform="";});}});}
+    function place(){
+      var list=o.items().filter(function(x){return x!==item;}),hit=null,before=true;
+      for(var i=0;i<list.length;i++){var r=list[i].getBoundingClientRect();if(y>=r.top&&y<=r.bottom){hit=list[i];before=y<r.top+r.height/2;break;}}
+      if(hit){var ref=before?hit:hit.nextSibling;if(ref!==item&&item.nextSibling!==ref||hit.parentNode!==item.parentNode)flip(function(){hit.parentNode.insertBefore(item,ref);});}
+      else if(o.zones){o.zones().forEach(function(z){var r=z.getBoundingClientRect();if(y>=r.top&&y<=r.bottom&&!z.querySelector(".pll.ed:not(.drag)")&&item.parentNode!==z)flip(function(){z.insertBefore(item,z.querySelector(".pladd"));});});}
+      var nat=item.getBoundingClientRect().top-t;t=(y-grab)-nat;item.style.transform="translateY("+t+"px) scale(1.02)";
+    }
+    function mv(e){if(e.pointerId!==pid)return;e.preventDefault();y=e.clientY;place();}
+    tick=setInterval(function(){var H=window.innerHeight;if(y<110){main.scrollTop-=9;place();}else if(y>H-150){main.scrollTop+=9;place();}},16);
+    function up(e){if(e&&e.pointerId!==pid)return;clearInterval(tick);window.removeEventListener("pointermove",mv,true);window.removeEventListener("pointerup",up,true);window.removeEventListener("pointercancel",up,true);
+      item.style.transition="transform .28s var(--ease)";item.style.transform="";setTimeout(function(){item.style.transition="";item.classList.remove("drag");document.body.classList.remove("dragging");},290);o.end&&o.end();}
+    // se escucha en toda la ventana: al mover la línea por la página el navegador suelta la «captura» del dedo
+    window.addEventListener("pointermove",mv,true);window.addEventListener("pointerup",up,true);window.addEventListener("pointercancel",up,true);
+  });
+}
+// editar un grupo: nombre, cuenta y color
+function plBlockSheet(ym,k,isNew){
+  var b=S.plan.blocks.filter(function(x){return x.k===k;})[0];if(!b)return;
+  var used=[S.plan.base].concat(Object.keys(S.plan.months).map(function(m){return S.plan.months[m];})).some(function(m){return m.lines.some(function(l){return l.b===k;});});
+  var h='<div class="card mn plform"><div class="set"><div class="nm">Nombre</div><input id="gbN" class="plnin" value="'+esc(b.n)+'"></div><div class="set"><div class="nm">Cuenta</div><input id="gbA" class="plnin" placeholder="p. ej. OpenBank" value="'+esc(b.acc||"")+'"></div></div>'+
+    '<h3 class="plh3">Color</h3><div class="plcols">'+PL_COLORS.map(function(c){return '<button class="'+(c===b.col?"on":"")+'" data-cl="'+c+'" style="background:'+c+'"></button>';}).join("")+'</div>'+
+    '<button class="btn" id="gbOk">Guardar</button>'+(used?'<div class="sub ctr">Para borrar este grupo, mueve antes sus líneas a otro.</div>':'<button class="btn danger" id="gbDel">Borrar grupo</button>');
+  openPanel(isNew?"Nuevo grupo":"Grupo",h);
+  var col=b.col;each("#sheet [data-cl]",function(x){x.onclick=function(){col=x.dataset.cl;each("#sheet [data-cl]",function(y){y.classList.toggle("on",y===x);});};});
+  if(isNew)setTimeout(function(){$("gbN").select();},350);
+  $("gbOk").onclick=function(){b.n=$("gbN").value.trim()||b.n;b.acc=$("gbA").value.trim();b.col=col;commit([],[],true,true);closeSheet();renderPlan();};
+  if($("gbDel"))$("gbDel").onclick=function(){S.plan.blocks=S.plan.blocks.filter(function(x){return x.k!==k;});commit([],[],true,true);closeSheet();renderPlan();};
+}
+// hoja de una línea: nombre, importe, grupo, nota, qué se descuenta y sus movimientos
+function plLineSheet(ym,id,mode,isNew){
+  var sp=id==="__imp"||id==="__aho",base=mode==="base",T=base?S.plan.base:planOf(ym);
+  var C=planCalc(ym),o=C&&C.L[id],l=sp?(o&&o.l):T.lines.filter(function(x){return x.id===id;})[0];if(!l)return;
+  var bl=S.plan.base.lines.filter(function(x){return x.id===id;})[0],h='';
   if(!sp){
-    h+='<div class="card mn plform"><div class="set"><div class="nm">Previsto en '+esc(monthLabel(ym).toLowerCase())+(bl?'<small>Mes estándar: '+eur(bl.a)+'</small>':'<small>Solo en este mes</small>')+'</div><label class="plin"><input inputmode="decimal" id="plsA" value="'+fmtIn(l.a)+'">€</label></div>'+
-      '<div class="set"><div class="nm">Nota del mes</div><input id="plsN" class="plnin" placeholder="p. ej. regalos de Reyes" value="'+esc(l.note||"")+'"></div></div>';
+    h+='<div class="card mn plform"><div class="set"><div class="nm">Nombre</div><input id="plsName" class="plnin" value="'+esc(l.n)+'"></div>'+
+      '<div class="set"><div class="nm">'+(base?'En el mes estándar':'Previsto en '+esc(monthLabel(ym).toLowerCase()))+(!base&&bl?'<small>Mes estándar: '+eur(bl.a)+'</small>':(!base?'<small>Solo en este mes</small>':''))+'</div><label class="plin"><input inputmode="decimal" id="plsA" value="'+fmtIn(l.a)+'">€</label></div>'+
+      (base?'':'<div class="set"><div class="nm">Nota del mes</div><input id="plsN" class="plnin" placeholder="p. ej. regalos de Reyes" value="'+esc(l.note||"")+'"></div>')+
+      '<div class="set"><div class="nm">Solo se aparta<small>Como el ahorro: no lleva gastos</small></div><input type="checkbox" class="sw" id="plsAp"'+(l.ap?" checked":"")+'></div></div>';
+    h+='<h3 class="plh3">Grupo</h3><div class="plgrp">'+plBlocks().map(function(b){return '<button class="'+(b.k===l.b?"on":"")+'" data-gb="'+b.k+'" style="--bc:'+b.col+'"><i></i>'+esc(b.n)+'</button>';}).join("")+'</div>';
     h+='<h3 class="plh3">Qué se descuenta aquí</h3><div class="card mn plform"><div class="plchips">'+(l.cats||[]).map(function(c){return '<button class="chip on" data-rc="'+esc(c)+'">'+catIco(c)+esc(c)+' ✕</button>';}).join("")+
-      '<select id="plsC"><option value="">+ Añadir categoría</option>'+cats.filter(function(c){return (l.cats||[]).indexOf(c)<0;}).map(function(c){return '<option>'+esc(c)+'</option>';}).join("")+'</select></div>'+
+      '<select id="plsC"><option value="">+ Añadir categoría</option>'+Object.keys(catCounts()).sort().filter(function(c){return (l.cats||[]).indexOf(c)<0;}).map(function(c){return '<option>'+esc(c)+'</option>';}).join("")+'</select></div>'+
       '<div class="set"><div class="nm">Y las notas que contengan<small>Separadas por comas, p. ej. peluquero, barbería</small></div></div><input id="plsK" class="plnin full" value="'+esc((l.kw||[]).join(", "))+'"></div>';
   }
-  h+='<h3 class="plh3">Movimientos de '+esc(monthLabel(ym).toLowerCase())+' ('+o.tx.length+')</h3>';
-  h+=o.tx.length?'<div class="card plmvl">'+o.tx.sort(function(a,b){return a.f<b.f?1:-1;}).map(function(r){return '<div class="plmvr">'+txRow(r,false,true)+'<label class="plmvs">Mover a <select class="plmv" data-mv="'+r.id+'">'+plOptions(P,id)+'</select></label></div>';}).join("")+'</div>':'<div class="empty">Aún ningún movimiento este mes.</div>';
-  if(!sp&&!bl)h+='<button class="btn danger" id="plsDel">Quitar esta línea de este mes</button>';
-  openPanel(l.n,h);
-  function save(rer){var a=parseEur($("plsA")&&$("plsA").value);if(!isNaN(a))l.a=Math.round(a*100)/100;if($("plsN"))l.note=$("plsN").value.trim()||undefined;commit([],[],true,true);if(rer)renderPlan();}
-  if($("plsA")){$("plsA").onchange=function(){save(true);};$("plsN").onchange=function(){save(true);};}
-  // mapeo: se guarda en la línea de todos los meses y del estándar
-  function allSame(fn){[S.plan.base].concat(Object.keys(S.plan.months).map(function(k){return S.plan.months[k];})).forEach(function(m){m.lines.forEach(function(x){if(x.id===id)fn(x);});});}
-  each("#sheet [data-rc]",function(b){b.onclick=function(){var c=b.dataset.rc;allSame(function(x){x.cats=(x.cats||[]).filter(function(y){return y!==c;});});commit([],[],true,true);renderPlan();plLineSheet(ym,id);};});
-  if($("plsC"))$("plsC").onchange=function(){var c=this.value;if(!c)return;allSame(function(x){x.cats=(x.cats||[]).concat([c]);});commit([],[],true,true);renderPlan();plLineSheet(ym,id);};
-  if($("plsK"))$("plsK").onchange=function(){var k=this.value.split(",").map(function(s){return s.trim();}).filter(Boolean);allSame(function(x){x.kw=k;});commit([],[],true,true);renderPlan();toast("Guardado ✓");};
-  each("#sheet [data-mv]",function(s){s.onchange=function(){S.plan.assign[s.dataset.mv]=s.value;commit([],[],true,true);renderPlan();plLineSheet(ym,id);toast("Movido a «"+plLineName(P,s.value)+"»");};});
-  if($("plsDel"))$("plsDel").onclick=function(){P.lines=P.lines.filter(function(x){return x.id!==id;});commit([],[],true,true);closeSheet();renderPlan();};
+  if(o&&!base){h+='<h3 class="plh3">Movimientos de '+esc(monthLabel(ym).toLowerCase())+' ('+o.tx.length+')</h3>';
+    h+=o.tx.length?'<div class="card plmvl">'+o.tx.sort(function(a,b){return a.f<b.f?1:-1;}).map(function(r){return '<div class="plmvr">'+txRow(r,false,true)+'<label class="plmvs">Mover a <select class="plmv" data-mv="'+r.id+'">'+plOptions(C.P,id)+'</select></label></div>';}).join("")+'</div>':'<div class="empty">Aún ningún movimiento este mes.</div>';}
+  if(!sp)h+='<button class="btn danger" id="plsDel">'+(base?'Quitar del mes estándar':'Quitar de este mes')+'</button>';
+  openPanel(sp?l.n:(isNew?"Nueva línea":l.n),h);
+  if(isNew)setTimeout(function(){var n=$("plsName");if(n)n.select();},350);
+  function all(fn){[S.plan.base].concat(Object.keys(S.plan.months).map(function(k){return S.plan.months[k];})).forEach(function(m){m.lines.forEach(function(x){if(x.id===id)fn(x);});});}
+  function done(re){commit([],[],true,true);renderPlan();if(re)plLineSheet(ym,id,mode);}
+  if($("plsName"))$("plsName").onchange=function(){var v=this.value.trim();if(v)all(function(x){x.n=v;});done();};
+  if($("plsA"))$("plsA").onchange=function(){var a=parseEur(this.value);if(!isNaN(a))l.a=Math.round(a*100)/100;done();};
+  if($("plsN"))$("plsN").onchange=function(){l.note=this.value.trim()||undefined;done();};
+  if($("plsAp"))$("plsAp").onchange=function(){var v=this.checked;all(function(x){x.ap=v;});done();};
+  each("#sheet [data-gb]",function(b){b.onclick=function(){var k=b.dataset.gb;all(function(x){x.b=k;});each("#sheet [data-gb]",function(y){y.classList.toggle("on",y===b);});done();toast("Movida a «"+plBlock(k).n+"»");};});
+  each("#sheet [data-rc]",function(b){b.onclick=function(){var c=b.dataset.rc;all(function(x){x.cats=(x.cats||[]).filter(function(y){return y!==c;});});done(true);};});
+  if($("plsC"))$("plsC").onchange=function(){var c=this.value;if(!c)return;all(function(x){x.cats=(x.cats||[]).concat([c]);});done(true);};
+  if($("plsK"))$("plsK").onchange=function(){var k=this.value.split(",").map(function(s){return s.trim();}).filter(Boolean);all(function(x){x.kw=k;});done();toast("Guardado ✓");};
+  each("#sheet [data-mv]",function(s){s.onchange=function(){S.plan.assign[s.dataset.mv]=s.value;commit([],[],true,true);renderPlan();plLineSheet(ym,id,mode);toast("Movido a «"+plLineName(C.P,s.value)+"»");};});
+  if($("plsDel"))$("plsDel").onclick=function(){var el=this;twoTap(el,"Toca otra vez para quitarla",function(){T.lines=T.lines.filter(function(x){return x.id!==id;});commit([],[],true,true);closeSheet();renderPlan();});};
 }
 function catCounts(){var o={};S.cats.forEach(function(c){if(!c.hidden&&c.type!=="ingreso")o[c.name]=1;});return o;}
-function plNewLine(ym){
-  var h='<div class="card mn plform"><div class="set"><div class="nm">Nombre</div><input id="nlN" class="plnin" placeholder="p. ej. Psicólogo"></div>'+
-    '<div class="set"><div class="nm">Importe</div><label class="plin"><input inputmode="decimal" id="nlA" placeholder="0">€</label></div>'+
-    '<div class="set"><div class="nm">Cuenta</div><select id="nlB">'+PL_BLOCKS.map(function(b){return '<option value="'+b.k+'"'+(b.k==="ind"?" selected":"")+'>'+esc(b.n+" · "+b.acc)+'</option>';}).join("")+'</select></div>'+
-    '<div class="set"><div class="nm">Categoría<small>Opcional: sus gastos irán a esta línea</small></div><select id="nlC"><option value="">—</option>'+Object.keys(catCounts()).sort().map(function(c){return '<option>'+esc(c)+'</option>';}).join("")+'</select></div>'+
-    (ym?'<div class="set"><div class="nm">Añadir también al mes estándar</div><input type="checkbox" class="sw" id="nlS"></div>':'')+'</div><button class="btn" id="nlOk">Añadir</button>';
-  openPanel(ym?"Nueva línea en "+monthLabel(ym).toLowerCase():"Nueva línea del mes estándar",h);
-  $("nlOk").onclick=function(){var n=$("nlN").value.trim(),a=parseEur($("nlA").value)||0;if(!n){toast("Ponle un nombre");return;}
-    var l={id:"l"+uid().slice(0,8),n:n,b:$("nlB").value,a:Math.round(a*100)/100,cats:$("nlC").value?[$("nlC").value]:[],kw:[n.toLowerCase()]};
-    if(ym)planOf(ym).lines.push(l);if(!ym||($("nlS")&&$("nlS").checked))S.plan.base.lines.push(plCopy(l));
-    commit([],[],true,true);closeSheet();renderPlan();toast("Línea añadida ✓");};
-}
-// mes estándar
-function planBaseHTML(){
-  var B=S.plan.base,inc=B.inc.reduce(function(s,i){return s+i.a;},0),pl=B.lines.reduce(function(s,l){return s+l.a;},0),pa=inc-pl;
-  var h='<div class="hdr sph plbh2"><button class="backb lft" id="plBack">'+ICO("caret-down")+'<span>Plan</span></button><h1>Mes estándar</h1></div>';
-  h+='<div class="sub" style="margin:0 2px 12px">Tus importes de un mes normal. Cada mes nuevo empieza con ellos; cambiarlos no toca los meses ya creados.</div>';
-  h+='<div class="card plres"><div class="plk"><div><span>Ingresos</span><b>'+eur0(inc)+'</b></div><div><span>Plan</span><b>'+eur0(pl)+'</b></div><div><span>Sin asignar</span><b class="'+(Math.abs(pa)>0.004?"neg":"pos")+'">'+eur(pa)+'</b></div></div></div>';
-  h+='<div class="card"><h2>Ingresos</h2>'+B.inc.map(function(i){return '<div class="pll ed"><div class="plt"><span>'+esc(i.n)+'</span><label class="plin"><input inputmode="decimal" data-bi="'+i.id+'" value="'+fmtIn(i.a)+'">€</label></div></div>';}).join("")+'</div>';
-  PL_BLOCKS.forEach(function(b){var ls=B.lines.filter(function(l){return l.b===b.k;});if(!ls.length)return;
-    h+='<div class="card plb" style="--bc:'+b.col+'"><div class="plbh"><i></i><div><b>'+esc(b.n)+'</b><small>'+esc(b.acc)+'</small></div><span>'+eur0(ls.reduce(function(s,l){return s+l.a;},0))+'</span></div>'+
-      ls.map(function(l){return '<div class="pll ed"><div class="plt"><span>'+esc(l.n)+'</span><label class="plin"><input inputmode="decimal" data-ba="'+l.id+'" value="'+fmtIn(l.a)+'">€</label><button class="plx2" data-bd="'+l.id+'" aria-label="Quitar">✕</button></div></div>';}).join("")+'</div>';});
-  return h+'<button class="btn sec" id="plBAdd">+ Añadir línea</button>';
-}
-function bindPlanBase(){
-  $("plBack").onclick=function(){plan.view="mes";renderPlan();scrollTop0();};
-  each("#v-bud [data-ba]",function(inp){inp.onchange=function(){var v=parseEur(inp.value)||0;S.plan.base.lines.forEach(function(l){if(l.id===inp.dataset.ba)l.a=Math.round(v*100)/100;});commit([],[],true,true);renderPlan();};});
-  each("#v-bud [data-bi]",function(inp){inp.onchange=function(){var v=parseEur(inp.value)||0;S.plan.base.inc.forEach(function(i){if(i.id===inp.dataset.bi)i.a=Math.round(v*100)/100;});commit([],[],true,true);renderPlan();};});
-  each("#v-bud [data-bd]",function(b){b.onclick=function(){var el=this;twoTap(el,"¿Quitar?",function(){S.plan.base.lines=S.plan.base.lines.filter(function(l){return l.id!==b.dataset.bd;});commit([],[],true,true);renderPlan();});};});
-  $("plBAdd").onclick=function(){plNewLine(null);};
-}
-// Inicio: resumen del plan del mes
-function homePlan(){
-  var ym=ymOf(today()),C=planCalc(ym);if(!C)return "";
-  var top=C.P.lines.filter(function(l){return !l.ap&&l.a>0;}).map(function(l){return {l:l,o:C.L[l.id],p:C.L[l.id].spent/l.a};}).sort(function(a,b){return b.p-a.p;}).slice(0,3);
-  return '<div class="card" id="homeBud"><h2>Plan de '+esc(monthLabel(ym).toLowerCase().split(" ")[0])+'</h2><div class="hpl '+(C.result>=0?"pos":"neg")+'">'+(C.result>=0?"Te sobrarán ≈ ":"Te faltarán ≈ ")+'<b>'+eur(Math.abs(C.result))+'</b></div>'+top.map(function(x){return plRow(x.l,x.o,ym,false);}).join("")+'</div>';
-}
+function homePlan(){return "";}
 
 // ---------- Cálculos ----------
 function balance(w){var s=0;TX.forEach(function(r){if(r.w===w)s+=r.a;});return Math.round(s*100)/100;}
@@ -761,6 +837,8 @@ function bindLazy(){
 function bindTxRows(scope){bindLazy();}
 // Un solo "escuchador" para todas las filas de movimientos de las pantallas (también las que se cargan después)
 document.addEventListener("click",function(e){if(window._lpDone&&Date.now()-window._lpDone<700)return;var t=e.target.closest&&e.target.closest(".view .tx[data-id]");if(t){var r=byId(t.dataset.id);if(r)openAdd(r);}});
+// salvaguarda: si algo desplaza de lado una ventana o la pantalla, vuelve a su sitio
+document.addEventListener("scroll",function(e){var t=e.target;if(t&&t.scrollLeft&&t.nodeType===1&&(t.id==="sheet"||t.id==="main"||(t.classList&&(t.classList.contains("fbody")||t.classList.contains("view")))))t.scrollLeft=0;},true);
 // teclado del iPhone: la ventana de añadir se ajusta al hueco visible que deja el teclado (así lo que escribes siempre se ve)
 (function(){var vv=window.visualViewport;if(!vv)return;
   function upd(){var r=document.documentElement,kb=window.innerHeight-vv.height>120;r.style.setProperty("--vvh",Math.round(vv.height)+"px");r.style.setProperty("--vvt",Math.round(vv.offsetTop)+"px");document.body.classList.toggle("kbd",kb);}
@@ -951,6 +1029,13 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.17",d:"21 dic 2026",it:[
+  ["pencil-simple","Ajustar este mes · Ajustar mes estándar","Todo se puede cambiar: arrastra líneas y grupos para ordenarlos (o pasa una línea a otro grupo), renombra, cambia color y cuenta de cada grupo, añade o quita líneas, grupos e ingresos."],
+  ["chart-bar","Planificado frente a lo que llevas","Arriba, una barra con los colores de cada grupo: lo que llevas de lo planificado, los excesos y en qué día del mes estás."],
+  ["target","«¿De dónde sale?» más claro","La fila «Plan» va justo debajo de la categoría, visible mientras tecleas, con su barra. Al tocarla, cada línea muestra su barra, lo que añade este gasto y lo que quedaría."],
+  ["sparkle","Más pulido","Las ventanas ya no pueden desplazarse de lado (a veces se veían cortadas a la izquierda) y cambiar entre ver y ajustar el plan es un fundido suave."],
+  ["shield-check","Tu plan, a salvo","Las actualizaciones solo añaden lo que falte: nunca cambian tus importes, nombres, grupos ni asignaciones. Va en tus copias."],
+  ["house","Inicio más limpio","Sin el resumen del plan."]]},
  {v:"1.16",d:"21 dic 2026",it:[
   ["target","Pestaña Plan","Sustituye a Presupuestos. Tu mes estándar (el de tu Excel) y cada mes con sus ajustes: barras de gastado / previsto por línea, agrupadas por cuenta, y arriba si te sobrará o te faltará dinero frente a lo ingresado."],
   ["list-checks","Tu Excel, dentro","Mes estándar, enero (con la paga extra y el ahorro de 1.200 €) y febrero de 2027, con sus importes. Diciembre empieza como el estándar."],
@@ -1275,10 +1360,10 @@ function openAdd(e){
   if(!e)h+='<div id="fSug"></div>';
   h+='<div class="frows">';
   h+='<button class="frow" id="rCat"></button><div id="fNotes"></div>';
-  h+='<button class="frow" id="rW"></button><button class="frow" id="rW2"></button>';
+  h+='<div class="frow plrow" id="rPL"></div><button class="frow" id="rW"></button><button class="frow" id="rW2"></button>';
   h+='<div class="frow" id="rD">'+tile("calendar-blank",GROUPS.personal)+'<div class="fl">Fecha</div><div class="dchips"><button data-d="0">Hoy</button><button data-d="1">Ayer</button><label class="dpick" id="dPick">'+ICO("calendar-blank")+'<span id="dLbl">Otro</span><input type="date" id="fD" value="'+(e?e.f:today())+'"></label></div></div>';
   h+='<label class="frow" id="rN">'+tile("pencil-simple",GROUPS.facturas)+'<div class="fl">Nota</div><input id="fN" placeholder="Añade una nota" autocomplete="off" autocorrect="off" enterkeyhint="done" value="'+esc(e?e.n:"")+'"></label><div id="fNS"></div>';
-  h+='<div class="frow pplrow" id="rP"></div><div class="frow plrow" id="rPL"></div>';
+  h+='<div class="frow pplrow" id="rP"></div>';
   h+='</div><select id="fW" class="hid">'+walletOptions(from)+'</select><select id="fW2" class="hid">'+walletOptions(to)+'</select>';
   if(isML)h+='<div class="sub" style="margin-top:14px">Traído de Money Lover'+(e.edited?" y editado aquí":"")+'. Puedes ajustarlo; no se borra porque ocurrió. Si lo editas, en las próximas importaciones se respeta tu versión.'+(e.edited&&e.ml?'<br>Original: '+esc(e.ml.c)+' · '+eur(e.ml.a)+' · '+e.ml.f.split("-").reverse().join("/")+'</div><button class="btn sec" id="fRestore">Volver al original de Money Lover</button>':'</div>');
   else if(e)h+='<button class="btn danger" id="fDel">Eliminar movimiento</button>';
@@ -1293,10 +1378,16 @@ function openAdd(e){
     var id=form.pl||plLineFor(me,P),C=planCalc(ym),o=C.L[id]||C.L.__imp,l=o.l,sp=o.spent;
     if(e&&ymOf(e.f)===ym&&(o.tx.indexOf(e)>=0||o.tx.some(function(x){return x.id===e.id;})))sp-=(-e.a);sp+=amt;
     var pl=P.lines.filter(function(x){return x.id===id;})[0],a=pl?pl.a:null,left=a!=null?a-sp:null;
-    el.innerHTML='<span class="ti" style="background:'+plLineColor(P,id)+'26;color:'+plLineColor(P,id)+'">'+ICO("target")+'</span><div class="fl">Plan</div><div class="fv plv"><b>'+esc(l.n)+'</b><small>'+(a!=null?eur(sp)+' de '+eur(a)+' · '+(left>=0?'quedan '+eur(left):'<span class="neg">te pasas '+eur(-left)+'</span>'):(id==="__aho"?'No cuenta en el mes':'No estaba previsto · '+eur(sp)+' este mes'))+'</small></div><span class="go">›</span>';
-    el.onclick=function(){var P2=planOf(ymOf($("fD").value||today()));
-      subpage("¿De dónde sale?",'<div class="plpick">'+PL_BLOCKS.map(function(b){var ls=P2.lines.filter(function(x){return x.b===b.k&&!x.ap;});if(!ls.length)return "";return '<div class="plpg" style="--bc:'+b.col+'"><div class="plpgh"><i></i>'+esc(b.n)+'</div>'+ls.map(function(x){return '<button class="plpk'+(x.id===id?" on":"")+'" data-pk="'+x.id+'"><span>'+esc(x.n)+'</span><small>'+eur0(C.L[x.id].spent)+' / '+eur0(x.a)+'</small></button>';}).join("")+'</div>';}).join("")+
-        '<div class="plpg" style="--bc:#F2C94C"><div class="plpgh"><i></i>Fuera del plan</div><button class="plpk'+(id==="__imp"?" on":"")+'" data-pk="__imp"><span>⚠️ Imprevistos del mes</span><small>sale de este mes</small></button><button class="plpk'+(id==="__aho"?" on":"")+'" data-pk="__aho"><span>🟢 Sale del ahorro</span><small>no cuenta en el mes</small></button></div></div>',
+    var st=a!=null?plState(sp,a):"none",w=a>0?Math.min(100,sp/a*100):0;
+    el.innerHTML='<span class="ti" style="background:'+plLineColor(P,id)+'26;color:'+plLineColor(P,id)+'">'+ICO("target")+'</span><div class="fl">Plan</div><div class="fv plv"><b>'+esc(l.n)+'</b><small class="'+st+'">'+(a!=null?eur0(sp)+' de '+eur0(a)+' · '+(left>=0?'quedan '+eur0(left):'te pasas '+eur0(-left)):(id==="__aho"?'No cuenta en el mes':'No estaba previsto'))+'</small>'+(a!=null&&a>0?'<span class="plvb '+st+'" style="--bc:'+plLineColor(P,id)+'"><i style="width:'+w.toFixed(1)+'%"></i></span>':'')+'</div><span class="go">›</span>';
+    el.onclick=function(){var P2=planOf(ymOf($("fD").value||today())),C2=planCalc(ymOf($("fD").value||today())),amt2=parseEur($("fA").value)||0,cur=id;
+      function item(x){var o2=C2.L[x.id],s0=o2.spent-((e&&o2.tx.some(function(t){return t.id===e.id;}))?(-e.a):0),add=amt2,tot=s0+(x.id===cur?add:0),st=plState(s0+add,x.a),left=x.a-(s0+add),
+          w0=x.a>0?Math.min(100,s0/x.a*100):(s0>0?100:0),w1=x.a>0?Math.max(0,Math.min(100-w0,add/x.a*100)):0;
+        return '<button class="plpk'+(x.id===cur?" on":"")+'" data-pk="'+x.id+'"><div class="pkt"><span>'+esc(x.n)+'</span><b class="'+st+'">'+(x.a>0?(left>=0?'quedarían '+eur0(left):'te pasarías '+eur0(-left)):'no toca')+'</b></div><div class="pkb"><i style="width:'+w0.toFixed(1)+'%"></i><u style="left:'+w0.toFixed(1)+'%;width:'+w1.toFixed(1)+'%"></u></div><small>'+eur0(s0)+' de '+eur0(x.a)+'</small></button>';}
+      var sug=P2.lines.filter(function(x){return x.id===cur;})[0];
+      subpage("¿De dónde sale?",'<div class="plpick">'+(amt2?'<div class="pkhead">Este gasto: <b>'+eur(amt2)+'</b></div>':'')+(sug?'<div class="plpg cur" style="--bc:'+plBlock(sug.b).col+'"><div class="plpgh"><i></i>Ahora va a</div>'+item(sug)+'</div>':'')+
+        plBlocks().map(function(b){var ls=P2.lines.filter(function(x){return x.b===b.k&&!x.ap&&x.id!==cur;});if(!ls.length)return "";return '<div class="plpg" style="--bc:'+b.col+'"><div class="plpgh"><i></i>'+esc(b.n)+'</div>'+ls.map(item).join("")+'</div>';}).join("")+
+        '<div class="plpg" style="--bc:#F2C94C"><div class="plpgh"><i></i>Fuera del plan</div><button class="plpk sp'+(cur==="__imp"?" on":"")+'" data-pk="__imp"><div class="pkt"><span>⚠️ Imprevistos del mes</span><b>'+eur0(C2.imp)+'</b></div><small>Sale del dinero de este mes</small></button><button class="plpk sp'+(cur==="__aho"?" on":"")+'" data-pk="__aho"><div class="pkt"><span>🟢 Sale del ahorro</span><b>'+eur0(C2.aho)+'</b></div><small>No cuenta en el mes</small></button></div></div>',
         function(){each("#subpg [data-pk]",function(b){b.onclick=function(){form.pl=b.dataset.pk;form.plSet=true;closeSub();drawPL();};});});};
   }
   window._drawPL=drawPL;
@@ -1536,7 +1627,7 @@ function editCat(name){
       Object.keys(S.alias).forEach(function(k){if(S.alias[k]===name)S.alias[k]=n;});S.alias[name]=n;delete S.alias[n];Object.keys(S.alias).forEach(function(k){if(S.alias[k]===k)delete S.alias[k];});
       TX.forEach(function(x){if(x.c===name){var r=clone(x);r.c=n;changed.push(r);}});
       S.recurring.forEach(function(r){if(r.c===name)r.c=n;});
-      (S.budgets||[]).forEach(function(b){if(b.c===name)b.c=n;});(S.ui.catRules||[]).forEach(function(q){if(q.to===name)q.to=n;});
+      (S.budgets||[]).forEach(function(b){if(b.c===name)b.c=n;});plRenameCat(name,n);(S.ui.catRules||[]).forEach(function(q){if(q.to===name)q.to=n;});
       if(exists)S.cats=S.cats.filter(function(x){return x.name!==name;});
     }
     var o=exists&&n!==name?exists:catObj(name);
