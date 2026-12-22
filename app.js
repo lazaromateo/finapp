@@ -422,6 +422,8 @@ function plResHTML(C,ym){
 function renderPlan(){
   var ym=bud.ym,h=hdr('Plan');
   if(plan.edit){$("v-bud").innerHTML=h+planEditHTML(ym);bindPlanEdit(ym);return;}
+  h+='<div class="seg pltabs" id="plTab"><button data-pt="plan" class="'+(plan.tab!=="cua"?"on":"")+'">Plan del mes</button><button data-pt="cua" class="'+(plan.tab==="cua"?"on":"")+'">Cuadre'+(cuaPending()?'<i class="cdot"></i>':'')+'</button></div>';
+  if(plan.tab==="cua"){renderCuadre(h);return;}
   h+='<div class="navr"><button id="bp">‹</button><div class="lbl">'+monthLabel(ym)+'</div><button id="bn">›</button></div><div class="pcont">';
   var C=planCalc(ym);
   if(!C){var prev=planOf(addMonths(ym,-1));
@@ -430,24 +432,10 @@ function renderPlan(){
   } else {
     h+='<div class="card plres2" id="plRes">'+plResHTML(C,ym)+'</div>';
     h+='<div class="plbar"><button class="chip" id="plEd">'+ICO("pencil-simple")+'Ajustar este mes</button><button class="chip" id="plBase">'+ICO("star")+'Ajustar mes estándar</button></div>';
-    var vw=plan.vw||"estado";
-    h+='<div class="seg sm" id="plVw"><button data-vw="estado" class="'+(vw==="estado"?"on":"")+'">Por estado</button><button data-vw="cuentas" class="'+(vw==="cuentas"?"on":"")+'">Por cuentas</button></div>';
     var rows=C.P.lines.map(function(l){return {l:l,o:C.L[l.id]};});
-    if(vw==="estado"){
-      var over=rows.filter(function(x){return !x.l.ap&&x.o.spent>x.l.a+0.5;}).sort(function(a,b){return (b.o.spent-b.l.a)-(a.o.spent-a.l.a);});
-      var cob=rows.filter(function(x){return !x.l.ap&&x.l.fx&&x.l.a-x.o.spent>=0.5;});
-      var run=rows.filter(function(x){return !x.l.ap&&!x.l.fx&&x.l.a-x.o.spent>=0.5;}).sort(function(a,b){return (b.l.a-b.o.spent)-(a.l.a-a.o.spent);});
-      var done=rows.filter(function(x){return over.indexOf(x)<0&&cob.indexOf(x)<0&&run.indexOf(x)<0;});
-      function sec(k,title,list,sumTxt,cls,fold){if(!list.length)return "";return '<div class="card pls '+cls+(fold?" fold":"")+'" data-sec="'+k+'"><div class="plsh"'+(fold?' data-fold="1"':'')+'><b>'+title+'</b><span>'+sumTxt+'</span>'+(fold?ICO("caret-down"):'')+'</div><div class="plsb"><div class="plsi">'+list.map(function(x){return plRow(x.l,x.o,ym);}).join("")+'</div></div></div>';}
-      h+=sec("over","Te has pasado",over,'<i class="neg">'+plSigned(over.reduce(function(s,x){return s+(x.l.a-x.o.spent);},0))+'</i>',"bad");
-      h+=sec("run","Por gastar",run,'quedan '+eur0(run.reduce(function(s,x){return s+Math.max(0,x.l.a-x.o.spent);},0)),"");
-      h+=sec("cob","Por cobrar",cob,eur0(cob.reduce(function(s,x){return s+(x.l.a-x.o.spent);},0)),"");
-      h+=sec("done","✓ Hecho",done,eur0(done.reduce(function(s,x){return s+(x.l.ap?x.l.a:x.o.spent);},0)),"ok",!plan.openDone);
-    } else {
       plBlocks().concat([{k:"__x"}]).forEach(function(b){var ls=rows.filter(function(x){return b.k==="__x"?!plBlocks().some(function(y){return y.k===x.l.b;}):x.l.b===b.k;});if(!ls.length)return;var bb=plBlock(b.k),bp=0,bs=0;
         ls.forEach(function(x){bp+=x.l.a;bs+=x.l.ap?x.l.a:x.o.spent;});
-        h+='<div class="card pls acc" style="--bc:'+bb.col+'"><div class="plsh"><i class="dot"></i><b>'+esc(bb.n)+'<small>'+esc(bb.acc||"")+'</small></b><span>'+eur0(bs)+' / '+eur0(bp)+'</span></div><div class="plsb"><div class="plsi">'+ls.map(function(x){return plRow(x.l,x.o,ym,true);}).join("")+'</div></div></div>';});
-    }
+        h+='<div class="card pls acc" style="--bc:'+bb.col+'"><div class="plsh"><i class="dot"></i><b>'+esc(bb.n)+'<small>'+esc(bb.acc||"")+'</small></b><span>'+eur0(bs)+' / '+eur0(bp)+'</span></div><div class="plsb"><div class="plsi">'+ls.map(function(x){return plRow(x.l,x.o,ym,false);}).join("")+'</div></div></div>';});
     // fuera del plan y movimientos entre meses
     var nx=plMonthName(plNext(ym));
     h+='<div class="card pls"><div class="plsh"><b>Fuera del plan</b><span>'+eur0(C.imp+C.aho)+'</span></div>'+
@@ -460,18 +448,80 @@ function renderPlan(){
         return '<div class="pli"><span>'+esc(i.n)+'</span><b>'+eur(i.a)+'</b>'+(got.length?'<small class="pos">✓ cobrado</small>':'')+'</div>';}).join("")+
       C.xincTx.map(function(r){var from=ymOf(r.f)!==ym;return '<div class="pli x"><span>'+esc((r.n||r.c).split(" - ")[0])+'<small>'+esc(r.c)+(from?' · ↩ de '+plMonthName(ymOf(r.f)):' · no previsto')+'</small></span><b class="pos">+'+eur(r.a)+'</b>'+(from?'':'<select class="plmv" data-mi="'+r.id+'"><option value="__xinc">Este mes</option><option value="__next">A '+nx+'</option><option value="__noinc">No contar</option></select>')+'</div>';}).join("")+'</div>';
   }
-  var pk=[ym,plan.vw||"estado"].join("|");$("v-bud").innerHTML=h+'</div>';$("v-bud").classList.toggle("still",pk===window._plKey);window._plKey=pk;
+  var pk=[ym,"plan"].join("|");$("v-bud").innerHTML=h+'</div>';$("v-bud").classList.toggle("still",pk===window._plKey);window._plKey=pk;
   $("bp").onclick=function(){turnBud(-1);};$("bn").onclick=function(){turnBud(1);};
   if($("plNew"))$("plNew").onclick=function(){plEnsure(ym);commit([],[],true,true);renderPlan();toast("Plan creado ✓",2200);};
   if($("plCopy"))$("plCopy").onclick=function(){var p=plCopy(planOf(addMonths(ym,-1)));p.lines.forEach(function(l){delete l.note;});S.plan.months[ym]=p;commit([],[],true,true);renderPlan();toast("Plan copiado ✓");};
   if($("plEd"))$("plEd").onclick=function(){plan.edit="mes";plSwap();};
   if($("plBase"))$("plBase").onclick=function(){plan.edit="base";plSwap();};
-  each("#v-bud [data-vw]",function(b){b.onclick=function(){if(plan.vw===b.dataset.vw)return;plan.vw=b.dataset.vw;var v=$("v-bud");v.classList.add("plfade");setTimeout(function(){renderPlan();v.classList.remove("plfade");},130);};});
-  each("#v-bud [data-fold]",function(hd){hd.onclick=function(){var c=hd.parentNode;c.classList.toggle("fold");plan.openDone=!c.classList.contains("fold");};});
+  bindPlTabs();
   each("#v-bud [data-mi]",function(s){var a=S.plan.assign[s.dataset.mi];s.value=a==="__noinc"?"__noinc":"__xinc";s.onchange=function(){var id=s.dataset.mi;if(s.value==="__next"){S.plan.mon[id]=plNext(ym);plEnsure(plNext(ym));delete S.plan.assign[id];toast("Pasado al plan de "+nx);}else{delete S.plan.mon[id];S.plan.assign[id]=s.value;}commit([],[],true,true);renderPlan();};});
   each("#v-bud .pl2[data-pl]",function(el){el.onclick=function(){plLineSheet(ym,el.dataset.pl,"mes");};});
   bindSearch("#v-bud");
 }
+// ================= CUADRE CON EL BANCO =================
+// Escribes lo que marca cada banco y se compara con lo apuntado hasta hoy. Openbank y Trade Republic van juntas (en la app son una sola cuenta).
+function cuaWallets(){return S.wallets.filter(function(w){return !w.hidden&&!w.inv;}).map(function(w){var n=w.name.toLowerCase(),two=/openbank/.test(n)&&/trade/.test(n);
+  return {w:w.name,lbl:w.name.replace(/^Cuenta\s+/i,""),parts:two?[["ob","Openbank"],["tr","Trade Republic"]]:[["v","Saldo en el banco"]]};});}
+function cuaApp(w){var t=today(),s=0;TX.forEach(function(r){if(r.w===w&&r.f<=t)s+=r.a;});return Math.round(s*100)/100;}
+function cuaData(){if(!S.cuadre)S.cuadre={draft:{},hist:[]};var c=S.cuadre;if(!c.draft)c.draft={};if(!c.hist)c.hist=[];
+  // lo escrito otro día no vale hoy: queda como pista gris en la casilla
+  if(c.draftD&&c.draftD!==today()){if(Object.keys(c.draft).length)c.prev=c.draft;c.draft={};c.draftD=today();}return c;}
+function cuaPending(){var c=S.cuadre;if(!c||!c.hist||!c.hist.length)return false;var h=c.hist[0];return Math.abs(h.tot)>=0.005;}
+function cuaBank(W,d){var any=false,s=0;W.parts.forEach(function(p){var v=d[W.w+"|"+p[0]];if(v!==undefined&&v!==""&&!isNaN(parseEur(v))){any=true;s+=parseEur(v);}});return any?Math.round(s*100)/100:null;}
+function cuaAgo(iso){var d=Math.round((new Date(today())-new Date(iso.slice(0,10)))/864e5);return d<=0?"hoy":d===1?"ayer":"hace "+d+" días";}
+function cuaDiffHTML(d){if(d==null)return '<em class="cdf mut">—</em>';if(Math.abs(d)<0.005)return '<em class="cdf ok">0 € ✓</em>';return '<em class="cdf '+(d>0?"pos":"neg")+'">'+(d>0?"+":"−")+eur(Math.abs(d))+'</em>';}
+function cuaCards(){var D=cuaData().draft;return cuaWallets().map(function(W){var a=cuaApp(W.w),b=cuaBank(W,D),d=b==null?null:b-a;
+  return '<div class="card cua'+(d==null?"":Math.abs(d)<0.005?" ok":" off")+'" data-cw="'+esc(W.w)+'"><div class="cuh"><b>'+esc(W.lbl)+'</b>'+cuaDiffHTML(d)+'</div>'+
+    W.parts.map(function(p){var k=W.w+"|"+p[0];return '<label class="cui"><span>'+p[1]+'</span><input inputmode="decimal" autocomplete="off" data-ck="'+esc(k)+'" placeholder="'+esc((cuaData().prev||{})[k]||"0,00")+'" value="'+esc(D[k]!=null?D[k]:"")+'"><i>€</i></label>';}).join("")+
+    '<div class="cur"><span>'+(W.parts.length>1?'Suma en el banco':'En el banco')+'</span><b>'+(b==null?'—':eur(b))+'</b></div><div class="cur"><span>Apuntado en Finapp</span><b>'+eur(a)+'</b></div>'+
+    (d!=null&&Math.abs(d)>=0.005?'<button class="cuwhy" data-why="'+esc(W.w)+'">'+(d>0?'Hay '+eur(d)+' más en el banco':'Faltan '+eur(-d)+' en el banco')+' · ver movimientos ›</button>':'')+'</div>';}).join("");}
+function cuaTotHTML(){var D=cuaData().draft,ta=0,tb=0,n=0,all=true;cuaWallets().forEach(function(W){var a=cuaApp(W.w),b=cuaBank(W,D);ta+=a;if(b==null)all=false;else{tb+=b;n++;}});
+  if(!n)return '<div class="cutot empty"><b>Escribe el saldo de cada banco</b><small>Lo comparo con lo apuntado hasta hoy</small></div>';
+  var d=Math.round((tb-ta)*100)/100,ok=Math.abs(d)<0.005;
+  return '<div class="cutot '+(ok?"ok":d>0?"pos":"neg")+'"><span>'+(all?'Total':'Total (falta alguna cuenta)')+'</span><b>'+(ok?'Todo cuadra ✓':(d>0?'+':'−')+eur(Math.abs(d)))+'</b><small>'+(ok?'Lo del banco coincide con lo apuntado':d>0?'Tienes más dinero en el banco que apuntado: algún ingreso sin apuntar':'Tienes menos dinero en el banco que apuntado: algún gasto sin apuntar')+'</small></div>';}
+function cuaHistHTML(){var H=cuaData().hist;if(!H.length)return "";
+  return '<div class="card cuhist"><div class="plsh"><b>Cuadres anteriores</b></div>'+H.slice(0,8).map(function(x){var ok=Math.abs(x.tot)<0.005;
+    return '<div class="cuhr"><span>'+fmtDayShort(x.d)+'<small>'+cuaAgo(x.d)+'</small></span>'+(ok?'<em class="cdf ok">Cuadraba ✓</em>':'<em class="cdf '+(x.tot>0?"pos":"neg")+'">'+(x.tot>0?'+':'−')+eur(Math.abs(x.tot))+'</em>')+'</div>';}).join("")+'</div>';}
+function fmtDayShort(iso){var d=iso.slice(0,10);return +d.slice(8,10)+' '+MESES[+d.slice(5,7)-1].slice(0,3).toLowerCase()+(d.slice(0,4)!==today().slice(0,4)?' '+d.slice(0,4):'');}
+function renderCuadre(h){
+  var H=cuaData().hist,last=H[0];
+  h+='<div class="pcont"><div class="cutop">'+(last?'Último cuadre '+cuaAgo(last.d)+(Math.abs(last.tot)<0.005?' · cuadraba ✓':' · desvío '+(last.tot>0?'+':'−')+eur(Math.abs(last.tot))):'Escribe lo que te marca cada banco hoy')+'</div>';
+  h+='<div id="cuCards">'+cuaCards()+'</div><div class="card" id="cuTot">'+cuaTotHTML()+'</div>';
+  h+='<button class="btn" id="cuSave">Guardar cuadre de hoy</button>'+(Object.keys(cuaData().draft).length?'<button class="more" id="cuClr">Borrar los saldos escritos</button>':'');
+  h+='<div class="cuhint">El desvío es lo del banco menos lo apuntado: <b class="pos">+</b> hay más dinero en el banco, <b class="neg">−</b> hay menos. Openbank y Trade Republic se comparan juntas porque en Finapp son una sola cuenta. Indexa no entra: su valor cambia con el mercado.</div>';
+  h+=cuaHistHTML()+'</div>';
+  $("v-bud").innerHTML=h;var pk="cua";$("v-bud").classList.toggle("still",pk===window._plKey);window._plKey=pk;
+  bindPlTabs();bindCua();bindSearch("#v-bud");setTimeout(function(){$("fab").classList.add("mini");},0);
+}
+function bindCua(){
+  function upd(){var D=cuaData().draft;cuaWallets().forEach(function(W){var card=document.querySelector('#v-bud .cua[data-cw="'+CSS.escape(W.w)+'"]');if(!card)return;var a=cuaApp(W.w),b=cuaBank(W,D),d=b==null?null:b-a;
+      card.classList.toggle("ok",d!=null&&Math.abs(d)<0.005);card.classList.toggle("off",d!=null&&Math.abs(d)>=0.005);
+      card.querySelector(".cuh em").outerHTML=cuaDiffHTML(d);card.querySelectorAll(".cur b")[0].textContent=b==null?"—":eur(b);
+      var wb=card.querySelector(".cuwhy");if(d!=null&&Math.abs(d)>=0.005){var t=(d>0?'Hay '+eur(d)+' más en el banco':'Faltan '+eur(-d)+' en el banco')+' · ver movimientos ›';if(wb)wb.textContent=t;else{card.insertAdjacentHTML("beforeend",'<button class="cuwhy" data-why="'+esc(W.w)+'">'+t+'</button>');bindWhy();}}else if(wb)wb.remove();});
+    $("cuTot").innerHTML=cuaTotHTML();}
+  var tm=null;
+  each("#v-bud [data-ck]",function(inp){inp.addEventListener("input",function(){var c=cuaData(),D=c.draft;c.draftD=today();if(inp.value.trim()==="")delete D[inp.dataset.ck];else D[inp.dataset.ck]=inp.value.trim();upd();
+      clearTimeout(tm);tm=setTimeout(function(){commit([],[],true,true);},900);});
+    inp.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();inp.blur();}});
+    inp.addEventListener("blur",function(){var v=parseEur(inp.value);if(inp.value.trim()!==""&&!isNaN(v)){inp.value=eurIn(v);cuaData().draft[inp.dataset.ck]=inp.value;}});});
+  function bindWhy(){each("#v-bud [data-why]",function(b){b.onclick=function(){cuaWhy(b.dataset.why);};});}
+  bindWhy();
+  $("cuSave").onclick=function(){var D=cuaData().draft,rows=[],tot=0;cuaWallets().forEach(function(W){var a=cuaApp(W.w),b=cuaBank(W,D);if(b==null)return;var d=Math.round((b-a)*100)/100;tot+=d;rows.push({w:W.w,app:a,bank:b,d:d});});
+    if(!rows.length){toast("Escribe primero el saldo de algún banco");return;}
+    tot=Math.round(tot*100)/100;var c=cuaData();if(c.hist[0]&&c.hist[0].d.slice(0,10)===today())c.hist.shift();c.hist.unshift({d:today(),rows:rows,tot:tot});c.hist=c.hist.slice(0,60);
+    commit([],[],true,true);toast(Math.abs(tot)<0.005?"Cuadre guardado · todo cuadra ✓":"Cuadre guardado · desvío "+(tot>0?"+":"−")+eur(Math.abs(tot)),2600);renderPlan();};
+  if($("cuClr"))$("cuClr").onclick=function(){var el=this;twoTap(el,"Toca otra vez para borrarlos",function(){cuaData().draft={};commit([],[],true,true);renderPlan();});};
+}
+function addDays(d,n){var x=new Date(d+"T12:00:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10);}
+function eurIn(v){var n=Math.round(v*100)/100,neg=n<0,p=Math.abs(n).toFixed(2).split(".");return (neg?"-":"")+p[0].replace(/\B(?=(\d{3})+(?!\d))/g,".")+","+p[1];}
+// movimientos de la cuenta desde el último día en que cuadró (o las dos últimas semanas)
+function cuaWhy(w){var H=cuaData().hist,since=null;
+  for(var i=0;i<H.length;i++){var r=(H[i].rows||[]).filter(function(x){return x.w===w;})[0];if(r&&Math.abs(r.d)<0.005){since=H[i].d.slice(0,10);break;}}
+  var from=since||addDays(today(),-14),rows=ALL().filter(function(r){return r.w===w&&r.f>=from&&r.f<=today();});
+  openPanel("Movimientos de "+esc(w.replace(/^Cuenta\s+/i,"")),'<div class="cuwh">'+(since?'Desde el último cuadre correcto ('+fmtDayShort(since)+')':'De las dos últimas semanas')+'. Busca un gasto o ingreso que falte o tenga mal el importe.</div>'+txList(rows,200,false));
+  bindTxRows("#sheet");}
+function bindPlTabs(){each("#v-bud [data-pt]",function(b){b.onclick=function(){var t=b.dataset.pt==="cua"?"cua":"plan";if((plan.tab||"plan")===t)return;plan.tab=t;if(t==="plan")$("fab").classList.remove("mini");var v=$("v-bud");v.classList.add("plfade");setTimeout(function(){renderPlan();scrollTop0();v.classList.remove("plfade");},140);};});}
 function plSwap(){var v=$("v-bud");v.classList.add("plfade");setTimeout(function(){renderPlan();scrollTop0();v.classList.remove("plfade");v.classList.add("plin");setTimeout(function(){v.classList.remove("plin");},380);},140);}
 function plTarget(ym){return plan.edit==="base"?S.plan.base:planOf(ym);}
 // estructura común: nombre, grupo, qué se descuenta y orden se copian al estándar y a todos los meses
@@ -1074,6 +1124,10 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.19",d:"22 dic 2026",it:[
+  ["scales","Cuadre con el banco","En Plan › Cuadre escribes lo que te marca cada banco (Openbank y Trade Republic por separado, Revolut) y ves al momento si cuadra con lo apuntado: + hay más dinero en el banco, − hay menos. Si una cuenta no cuadra, «ver movimientos» te enseña lo apuntado desde el último cuadre correcto."],
+  ["list-bullets","Plan más limpio","Fuera la vista «por estado»: el plan se ve solo por cuentas, con sus líneas."]
+ ]},
  {v:"1.18",d:"22 dic 2026",it:[
   ["target","El plan, en tres números","Dinero del mes (nómina y extras), Calculado (lo que has planificado, debe dar 0 €) y Real (lo que te queda de verdad), en verde o en rojo. Las líneas se compensan entre sí: si te pasas en una y en otra te sobra, no pasa nada."],
   ["clock","Aún por cobrar y libre de verdad","Los cargos fijos que aún no han llegado (seguros, recibos…) se apartan para que el verde no engañe a mitad de mes."],
@@ -1991,7 +2045,7 @@ each(".tabbar [data-v]",function(b){b.onclick=function(){go(b.dataset.v);};});
 $("fab").onclick=function(){openAdd(null);};
 (function(){var m=$("main"),f=$("fab"),last=0,tk=false;
   m.addEventListener("scroll",function(){if(tk)return;tk=true;requestAnimationFrame(function(){tk=false;var y=m.scrollTop;
-    if(y>60&&y>last+6)f.classList.add("mini");else if(y<40||y<last-10)f.classList.remove("mini");last=y;});},{passive:true});})();
+    if(y>60&&y>last+6)f.classList.add("mini");else if((y<40||y<last-10)&&!(current==="bud"&&plan.tab==="cua"))f.classList.remove("mini");last=y;});},{passive:true});})();
 
 var setChanged=ensureSettings();
 var gen=runRecurring();
