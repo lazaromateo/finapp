@@ -378,9 +378,25 @@ function plRowsOf(ym){
   if(_pmb.all!==ALL()||_pmb.v!==DATAV||_pmb.p!==S.plan){_pmb={all:ALL(),v:DATAV,p:S.plan,m:{}};_pmb.all.forEach(function(r){var a=plPer(r.f),b=plMonthOf(r);(_pmb.m[a]=_pmb.m[a]||[]).push(r);if(b!==a)(_pmb.m[b]=_pmb.m[b]||[]).push(r);});}
   return _pmb.m[ym]||[];
 }
-function planCalc(ym){
+// última vez que se pagó algo de una línea (en los últimos 200 días)
+var _pll={};
+function plLast(P,l){
+  if(_pll.v!==DATAV||_pll.n!==TX.length||_pll.p!==S.plan)_pll={v:DATAV,n:TX.length,p:S.plan,m:{}};
+  if(_pll.m[l.id]!==undefined)return _pll.m[l.id];var A=ALL(),t=today(),lo=addDays(t,-200);
+  var h=[];for(var i=0;i<A.length&&A[i].f>=lo&&h.length<3;i++)if(A[i].f<=t&&A[i].a<0&&A[i].t==="gasto"&&plLineFor(A[i],P)===l.id)h.push(A[i]);
+  if(!h.length)return _pll.m[l.id]=null;
+  // el día habitual es el central de las tres últimas veces
+  var d=h.map(function(r){return +r.f.slice(8,10);}).sort(function(a,b){return a-b;});return _pll.m[l.id]={f:h[0].f,a:h[0].a,c:h[0].c,n:h[0].n,w:h[0].w,day:d[Math.floor(d.length/2)]};
+}
+// cargos de cada mes que en el mes anterior no llegaron a pasar: se arrastran solos (si es algo que pagas con regularidad)
+function plCarryMap(ym,d){
+  var o={},pv=addMonths(ym,-1),h=(S.plan.carry||{})[ym]||{};if(ym>plNow()||d>3||!planOf(pv))return o;
+  var C=planCalc(pv,(d||0)+1),lim=addDays(plStart(ym),-75);
+  C.cobrar.forEach(function(x){if(h[x.l.id])return;var r=plLast(C.P,x.l);if(r&&r.f>=lim)o[x.l.id]=Math.round(x.v*100)/100;});return o;
+}
+function planCalc(ym,dep){
   var P=planOf(ym);if(!P)return null;
-  var L={};P.lines.forEach(function(l){L[l.id]={l:l,spent:0,tx:[]};});
+  var L={},CM=plCarryMap(ym,dep||0);P.lines.forEach(function(l){var c=l.ap?0:CM[l.id]||0;L[l.id]={l:l,spent:0,tx:[],co:c,eff:Math.round(((Number(l.a)||0)+c)*100)/100};});
   L.__imp={l:{id:"__imp",n:"Imprevistos del mes"},spent:0,tx:[]};L.__aho={l:{id:"__aho",n:"Sale del ahorro"},spent:0,tx:[]};
   var xinc=0,xincTx=[],incTx=[],outTx=[],inTx=[];
   var got={};
@@ -395,7 +411,7 @@ function planCalc(ym){
   P.lines.forEach(function(l){var o=L[l.id],bb=byB[l.b]=byB[l.b]||{plan:0,done:0};planned+=Number(l.a)||0;bb.plan+=l.a;
     if(l.ap){apart+=l.a;bb.done+=l.a;return;}
     gastado+=o.spent;bb.done+=o.spent;
-    if(l.fx&&l.a-o.spent>=0.5){porCobrar+=l.a-o.spent;cobrar.push({l:l,v:l.a-o.spent});}});
+    if(l.fx&&o.eff-o.spent>=0.5){porCobrar+=o.eff-o.spent;cobrar.push({l:l,v:o.eff-o.spent});}});
   var tope=incPlan+xinc,calc=tope-planned,real=tope-gastado-apart;
   var outSum=outTx.filter(plIsExp).reduce(function(s,r){return s-r.a;},0);
   return {ym:ym,P:P,L:L,got:got,incPlan:incPlan,xinc:xinc,xincTx:xincTx,incTx:incTx,tope:tope,planned:planned,calc:calc,gastado:gastado,apart:apart,real:real,
@@ -414,100 +430,95 @@ function plDayLeft(ym){if(ym!==plNow())return null;return Math.max(0,Math.round(
 function plPct(ym){var l=plDayLeft(ym);if(l==null)return null;var d=Math.round((new Date(today()+"T12:00:00")-new Date(plStart(ym)+"T12:00:00"))/864e5)+1;return d/(d+l)*100;}
 function plSigned(v){return (v>0.004?"+":v<-0.004?"−":"")+eur(Math.abs(v));}
 function plNote(l){return (l.items||[]).map(function(x){return x.n+" "+xNum(x.a);}).concat(l.note?[l.note]:[]).join(" · ");}
-// ---------- la cuenta del mes: con cuánto llegas a la próxima nómina ----------
-// En curso: dinero que tienes hoy − ahorro − lo que falta por pagar. Lo que sobró o faltó de otros meses ya está dentro, porque se parte del saldo real.
-function plLiq(){var s=0,t=today();S.wallets.forEach(function(w){if(w.hidden||w.inv)return;TX.forEach(function(r){if(r.w===w.name&&r.f<=t)s+=r.a;});});return Math.round(s*100)/100;}
+// ---------- el mes en un número: lo que entró menos lo que se va ----------
 function plP(ym){return planOf(ym)||S.plan.base;}
-function plSave(ym){
-  var s=S.plan.save;if(!s)return null;var v=s.a,m=s.ym;
-  for(var g=0;g<60&&m<=ym;g++,m=addMonths(m,1)){if(m!==s.ym)plP(m).lines.forEach(function(l){if(l.ap)v+=Number(l.a)||0;});
-    if(planOf(m))planCalc(m).L.__aho.tx.forEach(function(r){if(r.f>s.d)v+=r.a;});}
-  return Math.round(v*100)/100;
-}
+function plIsInv(l){return (l.cats||[]).indexOf("Inversión")>=0;}
+// resultado del mes. Meses cerrados: lo real. Mes en curso y siguientes: lo pagado más lo que queda por pagar.
 function plFlow(ym){
-  var now=plNow(),C=planOf(ym)?planCalc(ym):null;
-  if(ym<now){if(!C)return null;return {k:"past",C:C,end:C.real,rows:[{t:"Entró en el mes",v:C.tope},{t:"Apartado para ahorro",v:-C.apart},{t:"Gastado",v:-C.gastado}]};}
-  if(ym===now){
-    var sv=plSave(ym),bal=plLiq(),pend=0,inc=0,out=0;C.P.lines.forEach(function(l){if(!l.ap)pend+=Math.max(0,l.a-C.L[l.id].spent);});
-    C.P.inc.forEach(function(i){if(!C.got[i.id])inc+=Number(i.a)||0;});C.outTx.forEach(function(r){if(plIsExp(r)||r.t==="ingreso")out-=r.a;});
-    var R=[{t:"Tienes hoy en tus cuentas",v:bal},{t:"Ahorro, no se toca",v:sv==null?null:-sv,k:"save"}];
-    if(inc>0.004)R.push({t:"Falta por cobrar",v:inc});if(Math.abs(out)>0.004)R.push({t:"Ya pagado de "+plMonthName(plNext(ym)),v:out});
-    R.push({t:"Falta por pagar",v:-pend});
-    return {k:"cur",C:C,end:Math.round((bal-(sv||0)+inc+out-pend)*100)/100,rows:R,pend:pend,sv:sv};
-  }
-  var pv=plFlow(addMonths(ym,-1)),P=plP(ym),nm=pv.sv==null,i2=P.inc.reduce(function(s,i){return s+(Number(i.a)||0);},0)+(C?C.xinc:0),g2=0,a2=0;
-  P.lines.forEach(function(l){if(l.ap)a2+=Number(l.a)||0;else g2+=C?Math.max(l.a,C.L[l.id].spent):l.a;});if(C)g2+=C.imp;
-  return {k:"fut",C:C,sv:pv.sv,end:Math.round((pv.end+i2-g2-(nm?0:a2))*100)/100,rows:[{t:"Llegas de "+plMonthName(addMonths(ym,-1))+" con",v:pv.end},{t:"Ingresos",v:i2},{t:"Al ahorro",v:nm?0:-a2},{t:"Gastos previstos",v:-g2}]};
+  var now=plNow(),C=planOf(ym)?planCalc(ym):null,P=plP(ym),pv=addMonths(ym,-1),has=!!planOf(pv)||ym>now,off=S.plan.co&&S.plan.co[ym]===false;
+  var prev=has?plFlow(pv).end:0,inc=C?C.tope:P.inc.reduce(function(s,i){return s+(Number(i.a)||0);},0),sav=0,inv=0,gas=0,paid=0,left=0;
+  P.lines.forEach(function(l){var a=Number(l.a)||0;if(l.ap){sav+=a;return;}var sp=C?C.L[l.id].spent:0,e=C?C.L[l.id].eff:a,t=ym<now?sp:Math.max(e,sp);
+    if(plIsInv(l))inv+=t;else{gas+=t;paid+=sp;if(ym>=now)left+=Math.max(0,e-sp);}});
+  if(C){gas+=C.imp;paid+=C.imp;}
+  function r2(v){return Math.round(v*100)/100;}
+  return {C:C,has:has,off:off,prev:r2(prev),inc:r2(inc),sav:r2(sav+inv),gas:r2(gas),paid:r2(paid),left:r2(left),end:r2((off?0:prev)+inc-sav-inv-gas)};
 }
-function plFlowHTML(F,ym){
-  var m=plMonthName(ym),ok=F.end>=-0.004,z=Math.abs(F.end)<0.5,dl=plDayLeft(ym),dp=plPct(ym);
-  var h='<button class="pfq" id="pfQ" aria-label="Cómo se calcula">?</button><div class="pft">'+(F.k==="cur"?'Llegarás a la próxima nómina con':F.k==="fut"?'Acabarás '+m+' con':'En '+m+' '+(ok?'te sobró':'te faltó'))+'</div>'+
-    '<div class="pfv '+(z||ok?"ok":"bad")+'">'+(F.k==="past"?eur(Math.abs(F.end)):(ok?"":"−")+eur(Math.abs(F.end)))+'</div>';
-  if(F.k!=="past"&&F.sv==null)h+='<div class="pfn">Tu ahorro está dentro de esta cifra. Dile a la app cuánto es para verla sin él.</div>';
-  h+='<div class="pfr">'+F.rows.filter(function(r){return r.k||Math.abs(r.v)>0.004;}).map(function(r,i){return r.k==="save"?'<button class="pfl ed" id="pfS"><span>'+r.t+'</span>'+(r.v==null?'<b class="set">Ponerlo</b>':'<b>'+eur(r.v)+'</b>')+ICO("caret-right")+'</button>':'<div class="pfl"><span>'+r.t+'</span><b>'+(i&&r.v>0?"+":"")+eur(r.v)+'</b></div>';}).join("")+'</div>';
-  if(dl!=null)h+='<div class="pfb"><i style="width:'+dp.toFixed(1)+'%"></i></div><div class="pfd"><span>'+fmtDayShort(plStart(ym))+'</span><span>'+(dl===0?'último día':(plHasEnd(ym)?'':'unos ')+dl+' día'+(dl===1?'':'s')+' para cobrar')+'</span></div>';
-  if(F.C&&F.k!=="past"&&Math.abs(F.C.calc)>=0.5)h+='<div class="pfc '+(F.C.calc<0?"bad":"")+'">'+(F.C.calc<0?'En '+m+' planificas '+eur(-F.C.calc)+' más de lo que entra':'En '+m+' te quedan '+eur(F.C.calc)+' sin asignar')+'</div>';
-  return h;
+function plHeroHTML(F,ym){
+  var m=plMonthName(ym),p=plMonthName(addMonths(ym,-1)),cur=ym===plNow(),z=Math.abs(F.end)<0.5,ok=z||F.end>0;
+  function row(t,v,id,sub){return '<'+(id?'button id="'+id+'"':'div')+' class="pfl'+(id?' ed':'')+'"><span>'+t+(sub?'<small>'+sub+'</small>':'')+'</span><b>'+v+'</b>'+(id?ICO("caret-right"):'')+'</'+(id?'button':'div')+'>';}
+  return '<div class="pft">'+(z?'En '+m+' vas justo':ok?'En '+m+' te '+(cur?'sobran':'sobrarían'):'En '+m+' te '+(cur?'faltan':'faltarían'))+'</div><div class="pfv '+(ok?"ok":"bad")+'">'+(z?'0 €':(F.end>0?"+":"−")+eur(Math.abs(F.end)))+'</div>'+
+    '<div class="pfm">'+(ok?'Llegas con lo que ha entrado, sin tocar el ahorro.':'Tendrías que tirar de ahorro para llegar.')+'</div><div class="pfr">'+
+    row(cur?'Ha entrado':'Entrará','+'+eur(F.inc),F.C?'pfI':'')+
+    (F.has&&(Math.abs(F.prev)>=0.5)?row((F.prev>0?'Sobró de ':'Faltó en ')+p,F.off?'<i class="mut">no cuenta</i>':plSigned(F.prev),'pfP'):'')+
+    row('Ahorro e inversión','−'+eur(F.sav))+row('Gastos','−'+eur(F.gas),'',cur?eur0(F.paid)+' pagados · '+eur0(F.left)+' por pagar':'')+'</div>';
 }
-// una fila: previsto (se toca y se escribe), pagado y lo que queda
-function plQ(l,o,past){
-  var sp=o?o.spent:0,d=Math.round((l.a-sp)*100)/100;
-  if(l.ap)return l.a>0?'<b class="ok">✓</b>':'<b class="mut">–</b>';
-  if(Math.abs(d)<0.5&&(sp>0||l.a>0))return '<b class="ok">✓</b>';
-  if(Math.abs(d)<0.005)return '<b class="mut">–</b>';
-  return '<b class="'+(d<0?"neg":past?"ok":"")+'">'+(d<0?"−":past?"+":"")+xNum(Math.abs(d))+'</b>';
-}
-function plGridHTML(C,ym){
-  var past=ym<plNow(),T=xTot(ym),h='<div class="xg" style="--n:3"><div class="xhd one"><div class="xr"><span class="xn"></span><div class="xm"><b>Previsto</b></div><div class="xm"><b>Pagado</b></div><div class="xm"><b>'+(past?"Dif.":"Queda")+'</b></div></div></div>';
+// lo que se sabe de cada línea en el mes en curso: recurrente que llega solo o cargo pendiente de marcar
+function plComing(ym){var o={};if(ym!==plNow())return o;var P=planOf(ym);fcast(plEnd(ym)).forEach(function(r){if(r.a>=0)return;var id=r.rec?plLineFor({id:"",n:r.n,c:r.c},P):r.plm===ym?r.pl:null;if(id&&!o[id])o[id]=r;});return o;}
+function plRowsHTML(C,ym){
+  var K=plComing(ym),h='',p=plMonthName(addMonths(ym,-1));
   plBlocks().concat([{k:"__x",n:"Sin grupo",col:"#94A3B8"}]).forEach(function(b){
-    var ls=C.P.lines.filter(function(l){return b.k==="__x"?!plBlocks().some(function(y){return y.k===l.b;}):l.b===b.k;});if(!ls.length)return;
-    h+='<div class="card xb" style="--bc:'+b.col+'"><div class="xr g"><span class="xn"><i></i><span>'+esc(b.n)+(b.acc?'<small>'+esc(b.acc)+'</small>':'')+'</span></span><div class="xs" data-xs="'+b.k+'|'+ym+'"></div><div class="xs" data-sp="'+b.k+'"></div><div class="xs" data-sq="'+b.k+'"></div></div>'+
-      ls.map(function(l){var o=C.L[l.id],nt=plNote(l),mv=o.tx.filter(function(r){return plPer(r.f)!==ym;}).length;
-        return '<div class="xr l" data-row="'+l.id+'"><button class="xn" data-pl="'+l.id+'"><span><u>'+esc(l.n)+'</u>'+(nt||mv?'<small>'+(mv?'↩ '+mv+' de '+plMonthName(addMonths(ym,-1))+(nt?' · ':''):'')+esc(nt)+'</small>':'')+'</span></button>'+xCell(ym,l.id,T)+
-          '<button class="xc ro" data-pl="'+l.id+'">'+(l.ap?'<b class="mut">aparte</b>':'<b class="'+(o.spent>0.004?"":"mut")+'">'+(o.spent>0.004?xNum(o.spent):"–")+'</b>')+'</button><button class="xc ro q" data-pl="'+l.id+'" data-q="'+l.id+'"></button></div>';}).join("")+'</div>';});
-  return h+'<div class="card xb tot3"><div class="xr g"><span class="xn">Total</span><div class="xs" id="plT0"></div><div class="xs" id="plT1"></div><div class="xs" id="plT2"></div></div></div></div>';
+    var ls=C.P.lines.filter(function(l){return (b.k==="__x"?!plBlocks().some(function(y){return y.k===l.b;}):l.b===b.k)&&(C.L[l.id].eff>0.004||C.L[l.id].spent>0.004);});if(!ls.length)return;var sum=0;
+    var body=ls.map(function(l){var o=C.L[l.id],q=Math.round((o.eff-o.spent)*100)/100,done=!l.ap&&Math.abs(q)<0.5,k=K[l.id],sub=[];if(!l.ap)sum+=Math.max(0,q);
+      if(l.ap)sub.push("se aparta al cobrar");
+      else if(q<-0.49)sub.push("te has pasado de "+eurC(o.eff));
+      else if(!done){if(o.spent>0.004)sub.push(eurC(o.spent)+" de "+eurC(o.eff));if(o.co)sub.push(eurC(o.co)+" de "+p);if(k&&k.rec)sub.push("se apunta el "+fmtDayShort(k.f));else if(k)sub.push("sobre el "+fmtDayShort(k.f));}
+      var nt=done?"":plNote(l);
+      return '<div class="plw'+(done?" done":q<-0.49?" over":"")+'"><button class="plm" data-pq="'+l.id+'"><span class="n">'+(k&&k.rec&&!done?'<i class="mk rc">'+ICO("repeat")+'</i>':'')+'<span>'+esc(l.n)+(sub.length||nt?'<small>'+esc(sub.concat(nt?[nt]:[]).join(" · "))+'</small>':'')+'</span></span>'+
+        '<b>'+(l.ap?xNum(l.a)+' €':done?'<em>✓</em>':q<0?'−'+xNum(-q)+' €':xNum(q)+' €')+'</b></button>'+(k&&!k.rec&&!done?payBtn(k):'')+'</div>';}).join("");
+    h+='<div class="card plg" style="--bc:'+b.col+'"><div class="plgh"><i></i><b>'+esc(b.n)+(b.acc?'<small>'+esc(b.acc)+'</small>':'')+'</b><span>'+(sum>=0.5?eur0(sum):'✓')+'</span></div>'+body+'</div>';});
+  var ex="",nx=plMonthName(plNext(ym));
+  function er(id,t,sub,v){return '<div class="plw"><button class="plm" data-px="'+id+'"><span class="n"><span>'+t+'<small>'+sub+'</small></span></span><b>'+v+'</b></button></div>';}
+  if(C.L.__imp.tx.length)ex+=er("__imp","Imprevistos","no estaban en el plan","−"+eur(C.imp));
+  if(C.L.__aho.tx.length)ex+=er("__aho","Pagado con ahorro","no cuenta en el mes",eur(C.aho));
+  if(C.outTx.length)ex+=er("__out","Pasados a "+nx,"cuentan en "+nx,eur(C.outSum));
+  return h+(ex?'<div class="card plg" style="--bc:#94A3B8"><div class="plgh"><i></i><b>Fuera del plan</b></div>'+ex+'</div>':'');
 }
-// refresca solo los números (al abrir y con cada tecla)
 function plLive(){
-  var ym=bud.ym,C=planCalc(ym);if(!C||!$("plRes"))return;var past=ym<plNow(),A=0,B=0,Q=0,g={};
-  C.P.lines.forEach(function(l){var o=C.L[l.id],e=document.querySelector('#v-bud [data-q="'+l.id+'"]'),k=plBlocks().some(function(b){return b.k===l.b;})?l.b:"__x",x=g[k]=g[k]||[0,0,0],q=l.ap?0:past?l.a-o.spent:Math.max(0,l.a-o.spent);
-    if(e)e.innerHTML=plQ(l,o,past);x[0]+=l.a;x[1]+=l.ap?0:o.spent;x[2]+=q;A+=l.a;B+=l.ap?0:o.spent;Q+=q;});
-  function n0(v){return xR(v).replace("-","−");}
-  Object.keys(g).forEach(function(k){var x=g[k],e=document.querySelector('#v-bud [data-xs="'+k+'|'+ym+'"]');if(e)e.textContent=n0(x[0]);e=document.querySelector('#v-bud [data-sp="'+k+'"]');if(e)e.textContent=x[1]>0.004?n0(x[1]):"–";e=document.querySelector('#v-bud [data-sq="'+k+'"]');if(e)e.textContent=Math.abs(x[2])<0.5?"✓":n0(x[2]);});
-  $("plT0").textContent=n0(A);$("plT1").textContent=n0(B);$("plT2").textContent=n0(Q);
-  $("plRes").innerHTML=plFlowHTML(plFlow(ym),ym);if($("pfS"))$("pfS").onclick=plSaveSheet;$("pfQ").onclick=function(){plHelp(ym);};
+  var ym=bud.ym,C=planOf(ym)?planCalc(ym):null;if(!C||!$("plRes"))return;
+  $("plRes").innerHTML=plHeroHTML(plFlow(ym),ym);$("plBody").innerHTML=plRowsHTML(C,ym);
+  if($("pfI"))$("pfI").onclick=function(){plIncSheet(ym);};if($("pfP"))$("pfP").onclick=function(){plPrevSheet(ym);};
+  each("#plBody [data-pq]",function(b){b.onclick=function(){if(window._lpDone&&Date.now()-window._lpDone<700)return;plQuick(ym,b.dataset.pq);};});
+  each("#plBody [data-px]",function(b){b.onclick=function(){plLineSheet(ym,b.dataset.px,"mes");};});
 }
-function plSaveSheet(){
-  var m=plMonthName(plNow()),s=plSave(plNow());xClose();
-  openPanel("Ahorro",'<div class="cuwh">Cuánto de tu dinero es ahorro, contando ya lo que apartas en '+m+'. Las inversiones no entran.</div><div class="card mn plform"><div class="set"><div class="nm">Ahorro a final de '+m+'</div><label class="plin"><input inputmode="decimal" id="svA" placeholder="0" value="'+(s!=null?eurIn(s):"")+'">€</label></div></div><div class="cuwh">Los meses siguientes se le suma solo lo que pongas en la línea de ahorro. Lo que marques como «Sale del ahorro» se le resta.</div><button class="btn" id="svOk">Guardar</button>');
-  $("svOk").onclick=function(){var v=parseEur($("svA").value);if(isNaN(v)){toast("Escribe un importe");return;}S.plan.save={ym:plNow(),a:Math.round(v*100)/100,d:today()};commit([],[],true,true);closeSheet();renderPlan();toast("Ahorro guardado ✓");};
+function plIncSheet(ym){
+  var C=planCalc(ym),nx=plMonthName(plNext(ym));
+  openPanel("Lo que "+(ym===plNow()?"ha entrado":"entrará"),'<div class="card pls">'+C.P.inc.map(function(i){var g=C.got[i.id],df=g?g.a-i.a:0;
+      return '<div class="pli"><span>'+esc(i.n)+(g&&Math.abs(df)>=0.5?'<small>previsto '+eur(i.a)+' · <i class="'+(df<0?'neg':'pos')+'">'+plSigned(df)+'</i></small>':'')+'</span><b>'+eur(g?g.a:i.a)+'</b>'+(g?'<small class="pos">✓ cobrado</small>':'<small>previsto</small>')+'</div>'+(g&&!(i.cats||[]).length?g.tx.map(function(r){return plIncRow(r,C,ym,nx);}).join(""):'');}).join("")+
+    C.xincTx.map(function(r){return plIncRow(r,C,ym,nx);}).join("")+'</div>');
+  each("#sheet [data-mi]",function(s){s.onchange=function(){var id=s.dataset.mi;if(s.value==="__next"){S.plan.mon[id]=plNext(ym);plEnsure(plNext(ym));delete S.plan.assign[id];toast("Pasado al plan de "+nx);}else if(s.value==="__back"){delete S.plan.mon[id];toast("Devuelto a su mes");}else S.plan.assign[id]=s.value;commit([],[],true,true);plLive();plIncSheet(ym);};});
 }
-function plHelp(ym){
-  var cur=ym===plNow(),m=plMonthName(ym),p=plMonthName(addMonths(ym,-1));xClose();
-  openPanel("Cómo se calcula",'<div class="plhelp"><p><b>El mes va de nómina a nómina.</b> '+m[0].toUpperCase()+m.slice(1)+' empezó el '+fmtDayShort(plStart(ym))+' y acaba cuando cobres la siguiente.</p>'+
-    '<p><b>Parte del dinero que tienes de verdad.</b> Lo que sobró o faltó en '+p+' ya está dentro, porque está en tu cuenta. No hay que arrastrar nada.</p><p><b>Le resta tu ahorro y lo que falta por pagar.</b> Al apuntar un gasto baja tu dinero y baja también lo que falta por pagar, así que el resultado no se mueve. Solo cambia si gastas más de lo previsto, o algo que no estaba en el plan.</p>'+
-    '<p><b>Los cargos fijos de '+p+' que no llegaron</b> te los pregunto arriba, para que decidas si los sumas.</p></div>');
+function plPrevSheet(ym){
+  var F=plFlow(ym),p=plMonthName(addMonths(ym,-1)),m=plMonthName(ym),up=F.prev>0;
+  openPanel((up?"Sobró de ":"Faltó en ")+p,'<div class="cuwh">'+(up?'Es lo que entró en '+p+' y no gastaste: '+eur(F.prev)+'. Si lo has pasado al ahorro, no lo cuentes aquí.':'En '+p+' salieron '+eur(-F.prev)+' más de lo que entró. Si ya lo cubriste con ahorro, no lo cuentes aquí.')+'</div><div class="card mn plform"><div class="set"><div class="nm">Contarlo en '+m+'</div><input type="checkbox" class="sw" id="pvS"'+(F.off?'':' checked')+'></div></div>');
+  $("pvS").onchange=function(){if(!S.plan.co)S.plan.co={};if(this.checked)delete S.plan.co[ym];else S.plan.co[ym]=false;commit([],[],true,true);plLive();};
 }
-// cargos fijos del mes anterior que no llegaron a pasar
-function plCarry(ym){
-  if(ym!==plNow())return [];var pv=addMonths(ym,-1),C=planOf(pv)?planCalc(pv):null,h=(S.plan.carry||{})[ym]||{};if(!C||!C.incTx.length&&!C.gastado)return [];
-  return C.cobrar.filter(function(x){return !h[x.l.id];});
+// ---------- acciones rápidas de una línea ----------
+function plUndo(txt,snap,ids){toastU(txt,function(){S.plan=JSON.parse(snap);commit([],ids||[],true,true);rerender();});}
+function plQuick(ym,id){
+  var C=planCalc(ym),o=C.L[id];if(!o)return;var l=o.l,q=Math.round((o.eff-o.spent)*100)/100,k=plComing(ym)[id],nx=plMonthName(plNext(ym)),p=plMonthName(addMonths(ym,-1)),has=!l.ap&&q>=0.5,a=[];
+  function set(i,ic,col,t,sub){return '<div class="set" id="'+i+'">'+tile(ic,col)+'<div class="nm">'+t+(sub?'<small>'+sub+'</small>':'')+'</div></div>';}
+  if(has&&k&&!k.rec)a.push(set("pqP","check-circle",ACC,"Ya me lo han cobrado","Se apunta hoy: "+eur(-k.a)));
+  if(has)a.push(set("pqN","arrow-right","#5AC8FA","Dejarlo para "+nx,"Los "+eur(q)+" que quedan pasan al mes siguiente"));
+  if(has)a.push(set("pqZ","x-circle","#F87171","Este mes ya no lo gasto","Quita los "+eur(q)+" que quedan"));
+  openPanel(esc(l.n),'<div class="pqh"><b class="'+(q<-0.49?"neg":"")+'">'+(l.ap?eur(l.a):q<-0.49?'−'+eur(-q):eur(Math.max(0,q)))+'</b><span>'+(l.ap?'apartado al cobrar':q<-0.49?'te has pasado':q<0.5?'pagado del todo':'por pagar')+'</span></div>'+
+    (a.length?'<div class="card mn">'+a.join("")+'</div>':'')+
+    '<div class="card mn plform"><div class="set"><div class="nm">Previsto en '+plMonthName(ym)+(o.co?'<small>y '+eur(o.co)+' que vienen de '+p+'</small>':'')+'</div><label class="plin"><input inputmode="decimal" id="pqA" value="'+(l.a?fmtIn(l.a):"")+'" placeholder="0">€</label></div>'+
+    '<div class="set" id="pqM"><div class="nm">Movimientos y más ajustes<small>'+(o.tx.length?o.tx.length+(o.tx.length===1?' movimiento · ':' movimientos · ')+eur(o.spent):'Nada pagado todavía')+'</small></div><div class="go">›</div></div></div>');
+  function drop(){(S.plan.carry[ym]=S.plan.carry[ym]||{})[id]="no";}
+  function trim(){l.a=Math.round(o.spent*100)/100;delete l.f;if(o.co)drop();}
+  if($("pqP"))$("pqP").onclick=function(){closeSheet();payFc(k);};
+  if($("pqN"))$("pqN").onclick=function(){var sn=JSON.stringify(S.plan),n=plNext(ym);trim();plEnsure(n);var t=xFind(n,id);if(!t){t=plCopy(l);t.a=0;delete t.items;delete t.note;planOf(n).lines.push(t);}
+    var b=Number(t.a)||0;if(b>0)t.f=xNum(b).replace(/\./g,"")+"+"+xNum(q).replace(/\./g,"");else delete t.f;t.a=Math.round((b+q)*100)/100;commit([],[],true,true);closeSheet();renderPlan();plUndo(eur(q)+" pasados a "+nx,sn);};
+  if($("pqZ"))$("pqZ").onclick=function(){var sn=JSON.stringify(S.plan);trim();commit([],[],true,true);closeSheet();renderPlan();plUndo("Quitado de "+plMonthName(ym),sn);};
+  $("pqA").onchange=function(){var v=parseEur(this.value);if(isNaN(v))v=0;l.a=Math.max(0,Math.round(v*100)/100);delete l.f;commit([],[],true,true);plLive();plQuick(ym,id);};
+  $("pqM").onclick=function(){plLineSheet(ym,id,"mes");};
 }
-function plCarryHTML(ym){
-  var c=plCarry(ym);if(!c.length)return "";var p=plMonthName(addMonths(ym,-1));
-  return '<div class="card pcar" id="plCar"><b>Quedó sin cobrar en '+p+'</b><small>Si aún te lo van a cobrar, súmalo a '+plMonthName(ym)+'.</small>'+c.map(function(x){return '<div class="pcr" data-cr="'+x.l.id+'"><span>'+esc(x.l.n)+'</span><b>'+eur(x.v)+'</b><button class="no" data-ca="no">No</button><button class="si" data-ca="si">Sumar</button></div>';}).join("")+'</div>';
-}
-function bindCarry(ym){each("#plCar [data-ca]",function(b){b.onclick=function(){
-  var row=b.closest(".pcr"),id=row.dataset.cr,x=plCarry(ym).filter(function(q){return q.l.id===id;})[0];if(!x||row._d)return;row._d=1;
-  var K=S.plan.carry=S.plan.carry||{};(K[ym]=K[ym]||{})[id]=b.dataset.ca;
-  if(b.dataset.ca==="si"){xKeep(ym,id);xSet(ym,id,function(o){var a=Number(o.a)||0,v=Math.round(x.v*100)/100;o.f=a>0?xNum(a).replace(/\./g,"")+"+"+xNum(v).replace(/\./g,""):undefined;if(!o.f)delete o.f;o.a=Math.round((a+v)*100)/100;});toast("Sumado a "+plMonthName(ym)+" ✓");}
-  xFlush();commit([],[],true,true);plLive();
-  var box=$("plCar"),last=box.querySelectorAll(".pcr").length===1,el=last?box:row;el.style.height=el.offsetHeight+"px";void el.offsetHeight;el.classList.add("bye");setTimeout(function(){el.remove();},340);};});}
 function plIncRow(r,C,ym,nx){var from=plPer(r.f)!==ym,cur=plIncFor(r,C.P),v=cur==null?"__xinc":"inc:"+cur;
   function op(k,t){return '<option value="'+k+'"'+(k===v?" selected":"")+'>'+esc(t)+'</option>';}
   return '<div class="pli x"><span>'+esc((r.n||r.c).replace(/^Trabajo - /,""))+'<small>'+fmtDayShort(r.f)+' · '+esc(r.c)+(from?' · ↩ de '+plMonthName(plPer(r.f)):'')+'</small></span><b class="pos">+'+eur(r.a)+'</b><select class="plmv" data-mi="'+r.id+'">'+op("__xinc","Extra")+C.P.inc.filter(function(i){return !(i.cats||[]).length;}).map(function(i){return op("inc:"+i.id,i.n);}).join("")+(from?op("__back","Devolver a "+plMonthName(plPer(r.f))):op("__next","A "+nx))+op("__noinc","No contar")+'</select></div>';}
 function plFab(){return !!(S.plan&&(plan.edit||plan.tab==="tab"));}
 function renderPlan(){
+  if(S.plan&&!plan.edit){var n0=plNow();if(bud.ym<n0)bud.ym=n0;if(plan.from&&plan.from<n0)plan.from=n0;}   // del plan solo importan este mes y los siguientes
   if(current==="bud")$("fab").classList.toggle("gone",plFab());
   // al cobrar empieza un mes nuevo: si estabas en el mes en curso, pasa solo al siguiente
   if(S.plan&&!plan.edit){var pn=plNow();if(bud.auto!==pn){if(!bud.auto||bud.ym===bud.auto)bud.ym=pn;bud.auto=pn;}if(!planOf(pn)){plEnsure(pn);commit([],[],true,true);}}
@@ -522,29 +533,17 @@ function renderPlan(){
     h+='<div class="card plnew">'+tile("target",ACC)+'<b>Aún no hay plan para '+esc(monthLabel(ym).toLowerCase())+'</b><div class="sub">Empieza con los importes de tu mes estándar y luego ajusta lo que cambie este mes.</div><button class="btn" id="plNew">Crear desde el mes estándar</button>'+(prev?'<button class="btn sec" id="plCopy">Copiar el de '+esc(plMonthName(addMonths(ym,-1)))+'</button>':'')+'</div>';
     h+='<button class="more" id="plEd">'+ICO("pencil-simple")+' Ver la tabla de meses</button>';
   } else {
-    h+='<div class="card pfl0" id="plRes"></div>'+plCarryHTML(ym);
-    h+=plGridHTML(C,ym);
-    // fuera del plan y movimientos entre meses
-    var nx=plMonthName(plNext(ym));
-    h+='<div class="card pls"><div class="plsh"><b>Fuera del plan</b><span>'+eur0(C.imp+C.aho)+'</span></div>'+
-      '<div class="pl2 sp" data-pl="__imp"><div class="t"><span>⚠️ Imprevistos del mes</span><b>'+eur(C.imp)+'</b></div><div class="nt">Restan del dinero de este mes'+(C.L.__imp.tx.length?' · '+C.L.__imp.tx.length+' mov.':'')+'</div></div>'+
-      '<div class="pl2 sp" data-pl="__aho"><div class="t"><span>🟢 Sale del ahorro</span><b>'+eur(C.aho)+'</b></div><div class="nt">No cuentan en el mes'+(C.L.__aho.tx.length?' · '+C.L.__aho.tx.length+' mov.':'')+'</div></div>'+
-      (C.outTx.length?'<div class="pl2 sp" data-pl="__out"><div class="t"><span>↪ Pasados a '+nx+'</span><b>'+eur(C.outSum)+'</b></div><div class="nt">'+C.outTx.length+' mov. · cuentan en el plan de '+nx+'</div></div>':'')+'</div>';
-    h+='<div class="card pls"><div class="plsh"><b>Ingresos del mes</b><span>'+eur0(C.tope)+'</span></div>'+C.P.inc.map(function(i){var g=C.got[i.id],df=g?g.a-i.a:0;
-        return '<div class="pli"><span>'+esc(i.n)+(g&&Math.abs(df)>=0.5?'<small>previsto '+eur(i.a)+' · <i class="'+(df<0?'neg':'pos')+'">'+plSigned(df)+'</i></small>':'')+'</span><b>'+eur(g?g.a:i.a)+'</b>'+(g?'<small class="pos">✓ cobrado</small>':'<small>previsto</small>')+'</div>'+(g&&!(i.cats||[]).length?g.tx.map(function(r){return plIncRow(r,C,ym,nx);}).join(""):'');}).join("")+
-      C.xincTx.map(function(r){return plIncRow(r,C,ym,nx);}).join("")+'</div>';
+    h+='<div class="card pfl0" id="plRes"></div><div id="plBody"></div>';
   }
   var pk=[ym,"plan"].join("|");$("v-bud").innerHTML=h+'</div>';$("v-bud").classList.toggle("still",pk===window._plKey);window._plKey=pk;
-  $("bp").onclick=function(){turnBud(-1);};$("bn").onclick=function(){turnBud(1);};
+  $("bp").disabled=ym<=plNow();$("bp").onclick=function(){turnBud(-1);};$("bn").onclick=function(){turnBud(1);};
   if($("plNew"))$("plNew").onclick=function(){plEnsure(ym);commit([],[],true,true);renderPlan();toast("Plan creado ✓",2200);};
   if($("plCopy"))$("plCopy").onclick=function(){var p=plCopy(planOf(addMonths(ym,-1)));p.lines.forEach(function(l){delete l.note;});S.plan.months[ym]=p;commit([],[],true,true);renderPlan();toast("Plan copiado ✓");};
   if($("plEd"))$("plEd").onclick=function(){plan.tab="tab";plan.from=ym;plSwap();};
-  if(C){plLive();bindCarry(ym);each("#v-bud .xg [data-xi]",function(b){b.onclick=function(){xSel(b.dataset.xc,b.dataset.xi);};});each("#v-bud .xg [data-pl]",function(b){b.onclick=function(){xClose();plLineSheet(ym,b.dataset.pl,"mes");};});}
+  if(C)plLive();
   setTimeout(function(){if(current==="bud")$("fab").classList.add("mini");},0);
   $("plPer").onclick=function(){plMonthSheet(ym);};
   bindPlTabs();
-  each("#v-bud [data-mi]",function(s){s.onchange=function(){var id=s.dataset.mi;if(s.value==="__next"){S.plan.mon[id]=plNext(ym);plEnsure(plNext(ym));delete S.plan.assign[id];toast("Pasado al plan de "+nx);}else if(s.value==="__back"){delete S.plan.mon[id];toast("Devuelto a su mes");}else S.plan.assign[id]=s.value;commit([],[],true,true);renderPlan();};});
-  each("#v-bud .pl2[data-pl]",function(el){el.onclick=function(){plLineSheet(ym,el.dataset.pl,"mes");};});
   bindSearch("#v-bud");
 }
 // ================= TABLA DE MESES (como el Excel) =================
@@ -612,12 +611,13 @@ function xBind(){
   each("#v-bud [data-xe]",function(b){b.onclick=function(){xClose();plLineSheet(plan.from,b.dataset.xe,S.plan.base.lines.some(function(l){return l.id===b.dataset.xe;})?"base":"mes");};});
   each("#v-bud [data-xm]",function(b){b.onclick=function(){xClose();plMonthSheet(b.dataset.xm);};});
   xAcc();
-  $("xP").onclick=function(){xTurn(-1);};$("xN").onclick=function(){xTurn(1);};
+  $("xP").disabled=plan.from<=plNow();$("xP").onclick=function(){xTurn(-1);};$("xN").onclick=function(){xTurn(1);};
 }
 // cambiar de meses: solo se mueven las columnas, la de nombres y la estándar se quedan
 function xMv(){return [].slice.call(document.querySelectorAll("#v-bud .xt .xr>:nth-child(n+3)"));}
 function xDrag(dx,back){var v=document.querySelector("#v-bud .xt");if(!v)return;v.classList.toggle("bk",!!back);v.style.setProperty("--dx",(dx*0.4).toFixed(1)+"px");v.style.setProperty("--do",String(1-Math.min(0.55,Math.abs(dx)/260)));}
 function xTurn(k){
+  if(k<0&&plan.from<=plNow()){xDrag(0,true);return;}
   var v=document.querySelector("#v-bud .xt");if(!v||v._t)return;v._t=1;xClose();
   v.classList.add("bk");v.style.setProperty("--dx",(k>0?-46:46)+"px");v.style.setProperty("--do","0");
   setTimeout(function(){plan.from=addMonths(plan.from,k);var d=document.createElement("div");d.innerHTML=xHTML();var nw=d.firstChild;
@@ -734,7 +734,7 @@ function xItems(col,id){
 function plMonthSheet(ym){
   var man=S.plan.st&&S.plan.st[ym],pay=plPays().pay[ym],prev=addMonths(ym,-1),ex=!!planOf(ym);
   openPanel(monthLabel(ym),'<div class="card mn plform"><div class="set"><div class="nm">Empieza el<small>'+(man?'Fijado por ti':pay?'Automático: cobraste la nómina ese día':'Automático: día 1, o antes si cobras la nómina')+'</small></div><input type="date" class="plnin" id="msD" value="'+plStart(ym)+'"></div>'+(man?'<div class="set" id="msA"><div class="nm">Volver a automático</div><div class="go">›</div></div>':'')+'</div>'+
-    '<div class="card mn"><div class="set" id="msV"><div class="nm">Ver '+plMonthName(ym)+'<small>Lo gastado frente a lo previsto</small></div><div class="go">›</div></div><div class="set" id="msS"><div class="nm">Poner los importes del mes estándar</div></div>'+(planOf(prev)?'<div class="set" id="msC"><div class="nm">Copiar los importes de '+plMonthName(prev)+'</div></div>':'')+'</div>');
+    '<div class="card mn"><div class="set" id="msV"><div class="nm">Ver '+plMonthName(ym)+'<small>Lo que queda por pagar y con cuánto acabas</small></div><div class="go">›</div></div><div class="set" id="msS"><div class="nm">Poner los importes del mes estándar</div></div>'+(planOf(prev)?'<div class="set" id="msC"><div class="nm">Copiar los importes de '+plMonthName(prev)+'</div></div>':'')+'</div>');
   function put(src,t){plEnsure(ym);var m=planOf(ym),by={};src.lines.forEach(function(l){by[l.id]=l;});
     m.lines.forEach(function(l){var q=by[l.id];if(!q)return;l.a=q.a;if(q.f)l.f=q.f;else delete l.f;if(q.items)l.items=plCopy(q.items);else delete l.items;});
     src.lines.forEach(function(q){if(!m.lines.some(function(l){return l.id===q.id;}))m.lines.push(plCopy(q));});m.inc=plCopy(src.inc);commit([],[],true,true);closeSheet();renderPlan();toast(t);}
@@ -769,7 +769,7 @@ function cuaTotHTML(){var D=cuaData().draft,ta=0,tb=0,n=0,all=true;cuaWallets().
 function cuaHistHTML(){var H=cuaData().hist;if(!H.length)return "";
   return '<div class="card cuhist"><div class="plsh"><b>Cuadres anteriores</b></div>'+H.slice(0,8).map(function(x){var ok=Math.abs(x.tot)<0.005;
     return '<div class="cuhr"><span>'+fmtDayShort(x.d)+'<small>'+cuaAgo(x.d)+'</small></span>'+(ok?'<em class="cdf ok">Cuadraba ✓</em>':'<em class="cdf '+(x.tot>0?"pos":"neg")+'">'+(x.tot>0?'+':'−')+eur(Math.abs(x.tot))+'</em>')+'</div>';}).join("")+'</div>';}
-function fmtDayShort(iso){var d=iso.slice(0,10);return +d.slice(8,10)+' '+MESES[+d.slice(5,7)-1].slice(0,3).toLowerCase()+(d.slice(0,4)!==today().slice(0,4)?' '+d.slice(0,4):'');}
+function fmtDayShort(iso){var d=iso.slice(0,10);return +d.slice(8,10)+' '+MESES[+d.slice(5,7)-1].slice(0,3).toLowerCase()+(Math.abs(new Date(d)-new Date(today()))>200*864e5?' '+d.slice(0,4):'');}
 function renderCuadre(h){
   var H=cuaData().hist,last=H[0];
   h+='<div class="pcont"><div class="cutop">'+(last?'Último cuadre '+cuaAgo(last.d)+(Math.abs(last.tot)<0.005?' · cuadraba ✓':' · desvío '+(last.tot>0?'+':'−')+eur(Math.abs(last.tot))):'Escribe lo que te marca cada banco hoy')+'</div>';
@@ -907,7 +907,7 @@ function plLineSheet(ym,id,mode,isNew){
       '<div class="set"><div class="nm">'+(base?'En el mes estándar':'Previsto en '+esc(monthLabel(ym).toLowerCase()))+(!base&&bl?'<small>Mes estándar: '+eur(bl.a)+'</small>':(!base?'<small>Solo en este mes</small>':''))+'</div><label class="plin"><input inputmode="decimal" id="plsA" value="'+fmtIn(l.a)+'">€</label></div>'+
       (base?'':'<div class="set"><div class="nm">Nota del mes</div><input id="plsN" class="plnin" placeholder="p. ej. regalos de Reyes" value="'+esc(l.note||"")+'"></div>')+
       '<div class="set" id="plsIt"><div class="nm">Desglose<small>'+esc((l.items||[]).length?(l.items||[]).map(function(x){return x.n+" "+xNum(x.a);}).join(" · "):"Anota qué hay dentro: regalo, dentista…")+'</small></div><div class="go">›</div></div>'+
-      '<div class="set"><div class="nm">Cargo fijo<small>Hipoteca, recibos… Si aún no ha llegado, cuenta como «por cobrar»</small></div><input type="checkbox" class="sw" id="plsFx"'+(l.fx?" checked":"")+'></div>'+
+      '<div class="set"><div class="nm">Llega cada mes<small>Sin día exacto: sale como pendiente hasta que lo marcas</small></div><input type="checkbox" class="sw" id="plsFx"'+(l.fx?" checked":"")+'></div>'+
       '<div class="set"><div class="nm">Solo se aparta<small>Como el ahorro: no lleva gastos</small></div><input type="checkbox" class="sw" id="plsAp"'+(l.ap?" checked":"")+'></div></div>';
     h+='<h3 class="plh3">Grupo</h3><div class="plgrp">'+plBlocks().map(function(b){return '<button class="'+(b.k===l.b?"on":"")+'" data-gb="'+b.k+'" style="--bc:'+b.col+'"><i></i>'+esc(b.n)+'</button>';}).join("")+'</div>';
     h+='<h3 class="plh3">Qué se descuenta aquí</h3><div class="card mn plform"><div class="plchips">'+(l.cats||[]).map(function(c){return '<button class="chip on" data-rc="'+esc(c)+'">'+catIco(c)+esc(c)+' ✕</button>';}).join("")+
@@ -1067,15 +1067,16 @@ function fcast(to){
   var t=today(),out=[],n=0;
   S.recurring.forEach(function(r){if(!r.active)return;var d=nextDate(r,r.last||dayBefore(r.start||t)),g=0;
     while(d&&d<=to&&g<80){if(d>t)makeTx({type:r.type,a:r.a,w:r.w,w2:r.w2,c:r.c,n:r.n,f:d,p:[],rec:r.id}).forEach(function(x){x.id="fc"+(n++);x.src="prev";out.push(x);});g++;d=nextDate(r,d);}});
-  if(S.plan){var m0=plNow(),m=m0,lim=addMonths(ymOf(to),1),hist={};
-    function last(P,l){if(hist[l.id]!==undefined)return hist[l.id];var A=ALL(),lo=addDays(t,-200);for(var i=0;i<A.length&&A[i].f>=lo;i++)if(A[i].a<0&&A[i].t==="gasto"&&plLineFor(A[i],P)===l.id)return hist[l.id]=A[i];return hist[l.id]=null;}
+  if(S.plan){var m0=plNow(),m=m0,lim=addMonths(ymOf(to),1);
     function days(ym,dd){var a=plStart(ym),b=plEnd(ym);return [addMonths(ym,-1),ym].map(function(q){return q+"-"+pad(Math.min(dd,lastDay(+q.slice(0,4),+q.slice(5,7))));}).filter(function(f){return f>=a&&f<=b&&f>t;});}
     for(var g=0;g<40&&m<=lim;g++,m=addMonths(m,1)){var P=plP(m),C=planOf(m)?planCalc(m):null;
-      P.lines.forEach(function(l){if(!l.fx||l.ap||!(l.a>0))return;
+      P.lines.forEach(function(l){if(!l.fx||l.ap||!((C?C.L[l.id].eff:l.a)>0))return;
         if(S.recurring.some(function(r){return r.active&&r.type!=="ingreso"&&plLineFor({id:"",n:r.n,c:r.c},P)===l.id;}))return;
-        var h=last(P,l);if(!h)return;var rem=l.a-(C?C.L[l.id].spent:0);if(rem<0.5)return;
-        var ds=days(m,+h.f.slice(8,10)),b=S.plan.base.lines.filter(function(x){return x.id===l.id;})[0],k=Math.max(1,Math.min(ds.length,Math.round(rem/((b&&b.a)||rem))));
-        ds.slice(0,k).forEach(function(f){out.push({id:"fc"+(n++),f:f,a:-Math.round(rem/k*100)/100,c:h.c,n:h.n,w:h.w,t:"gasto",p:[],src:"prev",pl:l.id,plm:m});});});
+        var h=plLast(P,l),o=C?C.L[l.id]:null;if(!h)return;var un=(function(){var b=S.plan.base.lines.filter(function(x){return x.id===l.id;})[0];return (b&&b.a)||l.a;})(),rem=(o?o.eff:l.a)-(o?o.spent:0);
+        if(rem<0.5||(o&&o.spent>0.5&&rem<un*0.5))return;   // ya se pagó y solo queda un pico
+        var ds=days(m,h.day),k=Math.max(1,Math.min(ds.length,Math.round(rem/un))),v=rem/k;if(-h.a>=v*0.6&&-h.a<=v*1.4)v=-h.a;   // el importe de la última vez
+        if(!ds.length&&m===m0)ds=[addDays(t,1)];
+        ds.slice(0,k).forEach(function(f){out.push({id:"fc"+(n++),f:f,a:-Math.round(v*100)/100,c:h.c,n:h.n,w:h.w,t:"gasto",p:[],src:"prev",pl:l.id,plm:m});});});
       if(m>m0){var pd=plEnd(addMonths(m,-1)),pr=ALL().filter(function(r){return r.a>0&&/salario/i.test(r.c);})[0];if(plHasEnd(addMonths(m,-1)))pd=plStart(m);
         if(pd>t)P.inc.forEach(function(i){if(!(i.a>0)||(C&&C.got[i.id]))return;out.push({id:"fc"+(n++),f:pd,a:i.a,c:(i.cats||[]).length&&pr?pr.c:"Extra/Bonus",n:i.n,w:pr?pr.w:(S.wallets[0]||{}).name,t:"ingreso",p:[],src:"prev",pl:"inc",plm:m});});}
     }}
@@ -1085,29 +1086,46 @@ function fcOf(ym,w,cat){var all=fcast(ym+"-"+pad(lastDay(+ym.slice(0,4),+ym.slic
   TX.forEach(function(r){if(liq[r.w]&&r.f<=today())bal+=r.a;});var day={};all.forEach(function(r){if(liq[r.w])bal+=r.a;day[r.f]=Math.round(bal*100)/100;});
   return {rows:all.filter(function(r){return ymOf(r.f)===ym&&inWallets(r,w)&&(!cat||r.c===cat);}),day:day,end:Math.round(bal*100)/100};}
 var _fcs={};
-function fcRow(r,sw){_fcs[r.id]=r;return '<div class="tx fc'+(sw?"":" wb")+'"'+(sw?"":' style="--wc:'+wCol(r.w)+'"')+' data-fc="'+r.id+'"><div class="ic">'+catIco(r.c)+(r.a<0?FXB:"")+'</div><div class="t"><div>'+esc(r.c)+'</div><small>'+[r.n?esc(r.n):"",sw?"":esc(short(r.w))].filter(Boolean).join(" · ")+'</small></div><div class="a '+(r.a<0?"neg":"pos")+'">'+eur(r.a)+'</div></div>';}
+// marca de cada previsto: azul = recurrente (se apunta solo); ámbar = pendiente (lo marcas tú cuando llega)
+function fcMark(r){return r.a>=0?"":r.rec?FXB:'<i class="fxb2 pd" aria-label="Pendiente">'+ICO("clock")+'</i>';}
+function payBtn(r){_fcs[r.id]=r;return '<button class="fck" data-pay="'+r.id+'" aria-label="Ya me lo han cobrado">✓</button>';}
+function fcRow(r,sw,plain){_fcs[r.id]=r;return '<div class="tx fc'+(sw?"":" wb")+'"'+(sw?"":' style="--wc:'+wCol(r.w)+'"')+' data-fc="'+r.id+'"><div class="ic">'+catIco(r.c)+fcMark(r)+'</div><div class="t"><div>'+esc(r.c)+'</div><small>'+[r.n?esc(r.n):"",sw?"":esc(short(r.w))].filter(Boolean).join(" · ")+'</small></div><div class="a '+(r.a<0?"neg":"pos")+'">'+eur(r.a)+'</div>'+(!plain&&r.a<0&&!r.rec?payBtn(r):'')+'</div>';}
+// un pendiente pasa a movimiento real, con fecha de hoy
+function payFc(r,edit){
+  var sn=JSON.stringify(S.plan),t=makeTx({type:"gasto",a:-r.a,w:r.w,c:r.c,n:r.n,f:today(),p:[]})[0];S.plan.assign[t.id]=r.pl;if(plPer(t.f)!==r.plm)S.plan.mon[t.id]=r.plm;
+  commit([t],[],true,true);rerender();if(navigator.vibrate)try{navigator.vibrate(12);}catch(e){}
+  if(edit){openAdd(byId(t.id));return;}plUndo((r.n||r.c).split(" - ")[0]+" apuntado ✓",sn,[t.id]);
+}
+// aviso con «Deshacer»
+function toastU(txt,fn){
+  var e=$("snk");if(!e){e=document.createElement("div");e.id="snk";document.body.appendChild(e);}
+  e.innerHTML='<span>'+esc(txt)+'</span><button>Deshacer</button>';e.classList.remove("on");void e.offsetWidth;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove("on");},5000);
+  e.querySelector("button").onclick=function(){clearTimeout(e._t);e.classList.remove("on");fn();};
+}
+document.addEventListener("click",function(e){var b=e.target.closest&&e.target.closest("[data-pay]");if(!b||b._d)return;e.stopPropagation();e.preventDefault();var r=_fcs[b.dataset.pay];if(!r)return;b._d=1;b.classList.add("ok");
+  var row=b.closest(".tx,.plw");if(row)row.classList.add("paid");setTimeout(function(){payFc(r);},330);},true);
 function fcListHTML(F,sw){
   if(!F.rows.length)return "";var h='',d="";
-  F.rows.forEach(function(r){if(r.f!==d){if(d)h+='</div>';d=r.f;var x=new Date(d+"T12:00:00");
+  F.rows.slice().reverse().forEach(function(r){if(r.f!==d){if(d)h+='</div>';d=r.f;var x=new Date(d+"T12:00:00");
     h+='<div class="dg fcg"><div class="dh"><b>'+x.getDate()+'</b><span>'+DIAS_S[x.getDay()]+'<small>'+MESES[x.getMonth()]+' '+x.getFullYear()+'</small></span><em><small>saldo</small>'+eur(F.day[d])+'</em></div>';}
     h+=fcRow(r,sw);});
   return h+'</div>';
 }
 function openFc(r){
   var i=-1;S.recurring.forEach(function(q,k){if(q.id===r.rec)i=k;});
-  openPanel("Previsto",'<div class="txa">'+fcRow(r,false)+'</div><div class="cuwh">'+(i>=0?'Es un recurrente: el '+fmtDayShort(r.f)+' se apunta solo.':r.pl==="inc"?'Es la nómina de tu plan de '+plMonthName(r.plm)+'. El día es aproximado, según cuándo sueles cobrar.':'Es un cargo fijo de tu plan de '+plMonthName(r.plm)+'. El día es aproximado: el mismo que la última vez. Cuando llegue, apúntalo como siempre y esta previsión desaparece.')+'</div>'+
-    '<div class="card mn"><div class="set" id="fcE">'+tile("pencil-simple",ACC)+'<div class="nm">'+(i>=0?'Editar el recurrente':'Ver en el plan')+'</div><div class="go">›</div></div></div>');
-  $("fcE").onclick=function(){closeSheet();setTimeout(function(){if(i>=0)editRec(i);else{bud.ym=r.plm;plan.tab="plan";plan.edit=null;go("bud");renderPlan();if(r.pl!=="inc"&&planOf(r.plm))setTimeout(function(){plLineSheet(r.plm,r.pl,"mes");},260);}},320);};
+  var fl=i<0&&r.a<0;openPanel(fl?"Pendiente":"Previsto",'<div class="txa">'+fcRow(r,false,true)+'</div><div class="cuwh">'+(i>=0?'Es un recurrente: el '+fmtDayShort(r.f)+' se apunta solo.':r.pl==="inc"?'Es la nómina de tu plan de '+plMonthName(r.plm)+'. El día es aproximado, según cuándo sueles cobrar.':'Llega cada mes, pero sin día exacto. El importe y la fecha son los de las últimas veces. Márcalo cuando te lo cobren.')+'</div>'+
+    '<div class="card mn">'+(fl?'<div class="set" id="fcP">'+tile("check-circle",ACC)+'<div class="nm">Ya me lo han cobrado<small>Se apunta con fecha de hoy</small></div></div><div class="set" id="fcO">'+tile("calendar-blank","#5AC8FA")+'<div class="nm">Apuntarlo con otro importe o fecha</div></div>':'')+'<div class="set" id="fcE">'+tile("pencil-simple",ACC)+'<div class="nm">'+(i>=0?'Editar el recurrente':'Ver en el plan')+'</div><div class="go">›</div></div></div>');
+  if(fl){$("fcP").onclick=function(){closeSheet();payFc(r);};$("fcO").onclick=function(){payFc(r,true);};}
+  $("fcE").onclick=function(){closeSheet();setTimeout(function(){if(i>=0)editRec(i);else{bud.ym=r.plm;plan.tab="plan";plan.edit=null;go("bud");renderPlan();if(r.pl!=="inc"&&planOf(r.plm))setTimeout(function(){plQuick(r.plm,r.pl);},260);}},320);};
 }
-document.addEventListener("click",function(e){var el=e.target.closest&&e.target.closest("[data-fc]");if(el&&!el.closest("#sheet")&&_fcs[el.dataset.fc])openFc(_fcs[el.dataset.fc]);});
-// cargos fijos: recurrentes o líneas del plan marcadas como «cargo fijo»
+document.addEventListener("click",function(e){var el=e.target.closest&&e.target.closest("[data-fc]");if(window._lpDone&&Date.now()-window._lpDone<700)return;if(el&&!el.closest("#sheet")&&_fcs[el.dataset.fc])openFc(_fcs[el.dataset.fc]);});
+// recurrentes: los que están en Ajustes › Recurrentes (los pendientes, una vez pagados, son movimientos normales)
 var _fxc={};
 function isFix(r){
   if(r.a>=0||(r.t!=="gasto"&&r.t!=="inversion"))return false;if(r.rec)return true;
   if(_fxc.v!==DATAV||_fxc.p!==S.plan||_fxc.n!==TX.length)_fxc={v:DATAV,p:S.plan,n:TX.length,m:{},r:S.recurring.map(function(q){return {c:q.c,n:normN(q.n),a:Math.abs(Number(q.a))||0};})};
   var k=_fxc.m[r.id];if(k!==undefined)return k;var n=normN(r.n);
   k=_fxc.r.some(function(q){return q.c===r.c&&q.n===n&&Math.abs(-r.a-q.a)<=q.a*0.35;});
-  if(!k&&S.plan){var P=plP(plMonthOf(r)),id=plLineFor(r,P),l=P.lines.filter(function(x){return x.id===id;})[0];k=!!(l&&l.fx&&(!(l.a>0)||-r.a<=l.a*1.6));}
   return _fxc.m[r.id]=k;
 }
 function txMonths(){return tx.mode==="año"?monthsEnding(tx.ref.slice(0,4)+"-12",12):monthsEnding(tx.ref.slice(0,7),12);}
@@ -1148,7 +1166,7 @@ function txListView(rows){
   var ps=periodSum(onlyF?fr:cr);
   var bal=ps.ing-ps.gas,fixS=(onlyF?[]:cr).filter(function(r){return r.t==="gasto"&&isFix(r);}).reduce(function(s,r){return s-r.a;},0);
   h+='<div class="tot'+(onlyF?" fcs":"")+'"><div>Ingresos<b class="pos">'+eur0(ps.ing)+'</b></div><div>Gastos<b class="neg">'+eur0(ps.gas)+'</b></div><div>Balance<b class="'+(bal<0?"neg":"pos")+'">'+(bal>0?"+":"")+eur0(bal)+'</b></div></div>'+(tx.mode!=="dia"&&cr.length?'<button class="toinf" id="toInf">'+ICO("chart-pie-slice")+'<span>Ver el informe de '+esc((tx.mode==="año"?tx.ref.slice(0,4):monthLabel(tx.ref.slice(0,7))).toLowerCase())+'</span>'+ICO("caret-right")+'</button>':'')+(ps.inv>0.004?'<div class="totinv">'+ICO("trend-up")+'<span>Invertido <b>'+eur0(ps.inv)+'</b></span><span class="mut">queda '+eur0(bal-ps.inv)+'</span></div>':'')+
-    (fixS>0.5&&tx.mode!=="dia"?'<div class="totinv fxl">'+ICO("repeat")+'<span>Fijos <b>'+eur0(fixS)+'</b></span><span class="mut">el resto '+eur0(ps.gas-fixS)+'</span></div>':'')+
+    (fixS>0.5&&tx.mode!=="dia"?'<div class="totinv fxl">'+ICO("repeat")+'<span>Recurrentes <b>'+eur0(fixS)+'</b></span><span class="mut">el resto '+eur0(ps.gas-fixS)+'</span></div>':'')+
     (fr.length&&tx.mode==="mes"?'<div class="totinv">'+ICO("wallet")+'<span>Saldo a fin de mes <b>'+eur0(F.end)+'</b></span><span class="mut">con lo previsto</span></div>':'')+'</div>';
   var list=(tx.mode==="mes"&&tx.day)?cr.filter(function(x){return x.f===tx.day;}):cr;
   if(tx.mode==="mes"&&tx.day)fr=fr.filter(function(x){return x.f===tx.day;});
@@ -1239,7 +1257,7 @@ function yearCal(y,rows){
   return h+'</div>';
 }
 var DIAS_S=["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
-var FXB='<i class="fxb2" aria-label="Cargo fijo">'+ICO("repeat")+'</i>';
+var FXB='<i class="fxb2" aria-label="Recurrente">'+ICO("repeat")+'</i>';
 function txRow(r,showWallet,withDate){
   var dim=r.t==="interna"||r.t==="ajuste";
   var fx=isFix(r),tag=r.src==="app"?'':r.edited?'<span class="badge">editado</span>':"";
@@ -1288,8 +1306,8 @@ document.addEventListener("scroll",function(e){var t=e.target;if(t&&t.scrollLeft
 // mantener pulsado un movimiento: acciones rápidas (editar, duplicar hoy, eliminar)
 (function(){var tm=null,x0=0,y0=0,row=null;
   function cancel(){clearTimeout(tm);tm=null;if(row)row.classList.remove("lp");row=null;}
-  document.addEventListener("touchstart",function(e){var t=e.target.closest&&e.target.closest(".view .tx[data-id]");if(!t||e.touches.length>1)return;row=t;x0=e.touches[0].clientX;y0=e.touches[0].clientY;
-    tm=setTimeout(function(){var r=byId(row.dataset.id),el=row;cancel();if(!r)return;window._lpDone=Date.now();el.classList.add("lpd");setTimeout(function(){el.classList.remove("lpd");},400);txActions(r);},460);
+  document.addEventListener("touchstart",function(e){var t=e.target.closest&&e.target.closest(".view .tx[data-id],.view .tx[data-fc],.view .plm[data-pq]");if(!t||e.touches.length>1||e.target.closest("[data-pay]"))return;row=t;x0=e.touches[0].clientX;y0=e.touches[0].clientY;
+    tm=setTimeout(function(){var el=row,D=row.dataset,r=D.fc?_fcs[D.fc]:D.pq?D.pq:byId(D.id);cancel();if(!r)return;window._lpDone=Date.now();el.classList.add("lpd");setTimeout(function(){el.classList.remove("lpd");},400);if(D.fc)openFc(r);else if(D.pq)plQuick(bud.ym,r);else txActions(r);},460);
     setTimeout(function(){if(row===t&&tm)t.classList.add("lp");},120);},{passive:true});
   document.addEventListener("touchmove",function(e){if(!tm)return;var p=e.touches[0];if(Math.abs(p.clientX-x0)>8||Math.abs(p.clientY-y0)>8)cancel();},{passive:true});
   // al soltar tras mantener pulsado no debe llegar ningún toque (cerraría el menú recién abierto)
@@ -1473,6 +1491,13 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.22",d:"23 dic 2026",it:[
+  ["target","El Plan, en un número","Lo que entró menos lo que se va: en verde te sobra, en rojo tirarías de ahorro. Debajo, solo lo que queda por pagar. Lo que sobró y lo que quedó sin cobrar del mes anterior se arrastra solo."],
+  ["check-circle","Pendientes a un toque","Los cargos que llegan cada mes sin día fijo llevan un reloj ámbar. Toca el círculo de la derecha cuando te lo cobren y pasa a ser un movimiento real. También manteniendo pulsado."],
+  ["repeat","Azul, solo los recurrentes","El círculo azul queda solo para los que se apuntan solos el día 1."],
+  ["arrow-right","Dejarlo para el mes siguiente","Toca una línea del plan para pasar lo que queda al mes siguiente o quitarlo de este."],
+  ["calendar-blank","Orden de los días","En los meses siguientes, el último día arriba, como en el resto."]
+ ]},
  {v:"1.21",d:"23 dic 2026",it:[
   ["target","Con cuánto llegas a la próxima nómina","El Plan parte del dinero que tienes hoy, le quita tu ahorro y lo que falta por pagar. Lo que sobró o faltó del mes anterior ya está dentro. Toca «?» para ver cómo se calcula."],
   ["list-bullets","Previsto, pagado y queda","Cada línea del plan en una fila con tres números. Toca lo previsto para cambiarlo ahí mismo. En la tabla, «Acabas con» arrastra cada mes al siguiente."],
@@ -1708,7 +1733,7 @@ function pageTurn(k,id,apply,fromX){
 }
 function turnTx(k){pageTurn(k,"v-tx",function(){shift(k);});}
 function turnAn(k){pageTurn(k,"v-an",function(){if(an.mode==="año")an.y=String(+an.y+k);else an.ym=addMonths(an.ym,k);an.all=false;an.cat=null;an.grp=null;renderAn();});}
-function turnBud(k){if(plan.tab==="tab"&&!plan.edit){xTurn(k);return;}xClose();pageTurn(k,"v-bud",function(){bud.ym=addMonths(bud.ym,k);renderBud();});}
+function turnBud(k){if(k<0&&!plan.edit&&S.plan&&(plan.tab==="tab"?plan.from:bud.ym)<=plNow()){var pc=pcont("v-bud");if(pc){pc.style.transition="";pc.style.transform="";pc.style.opacity="";}return;}if(plan.tab==="tab"&&!plan.edit){xTurn(k);return;}xClose();pageTurn(k,"v-bud",function(){bud.ym=addMonths(bud.ym,k);renderBud();});}
 (function(){
   // deslizar con el dedo: el contenido sigue al dedo y, al soltar, pasa de mes o vuelve a su sitio
   var sx=0,sy=0,tg=null,lock=null,el=null,dx=0;
@@ -1718,7 +1743,7 @@ function turnBud(k){if(plan.tab==="tab"&&!plan.edit){xTurn(k);return;}xClose();p
     var t=e.touches[0],ddx=t.clientX-sx,ddy=t.clientY-sy;
     if(lock===null){if(Math.abs(ddx)<14&&Math.abs(ddy)<14)return;
       if(Math.abs(ddx)<=Math.abs(ddy)*1.6||tg.closest(".chips,.chw,.sugs,input,.tabbar,.wsel")){lock="v";return;}
-      lock=(current!=="home"&&tg.closest(".navr,.calw,.kpis"))?"h":"tab";if(tg.closest(".xt")&&!(ddx>0&&plan.from<=plNow()))lock="x";
+      lock=(current!=="home"&&tg.closest(".navr,.calw,.kpis"))?"h":"tab";if(current==="bud"&&ddx>0&&bud.ym<=plNow())lock="tab";if(tg.closest(".xt")&&!(ddx>0&&plan.from<=plNow()))lock="x";
       if(lock==="x")return;el=lock==="h"?pcont("v-"+current):$("v-"+current);if(el._turn){lock="v";return;}el.style.transition="none";}
     if(lock==="x"){dx=ddx;xDrag(dx);el=null;return;}
     if(lock==="tab"){dx=ddx;var ord=TABS,ix=ord.indexOf(current),edge=(dx>0&&ix===0)||(dx<0&&ix===ord.length-1);el.style.transform="translateX("+(edge?dx*0.18:dx*0.45)+"px)";el.style.opacity=String(1-Math.min(0.5,Math.abs(dx)/600));return;}
