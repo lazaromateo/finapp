@@ -400,9 +400,11 @@ function plLast(P,l){
 // Los cargos que llegan cada mes sin día fijo (línea con «Llega cada mes» que no es un recurrente) son uno por mes natural.
 // Está pagado si hay un movimiento de esa línea en ese mes, o uno marcado para él. Si se borra ese movimiento, vuelve a estar pendiente.
 var _cov={},_oix={};
+// categoría de un recurrente; una transferencia a una cuenta de inversión cuenta como «Inversión»
+function recCat(r){return r.type==="transferencia"?(walletObj(r.w2).inv?"Inversión":null):r.c;}
 function plCov(ym){
   if(_cov.v!==DATAV||_cov.p!==S.plan)_cov={v:DATAV,p:S.plan,m:{}};if(_cov.m[ym])return _cov.m[ym];
-  var o={},P=plP(ym);S.recurring.forEach(function(r){if(!r.active||r.type==="ingreso")return;var id=plLineFor({id:"",n:r.n||"",c:r.c},P);if(id.indexOf("__")!==0)(o[id]=o[id]||[]).push(r);});return _cov.m[ym]=o;
+  var o={},P=plP(ym);S.recurring.forEach(function(r){var c=recCat(r);if(!r.active||r.type==="ingreso"||!c)return;var id=plLineFor({id:"",n:r.n||"",c:c},P);if(id.indexOf("__")!==0)(o[id]=o[id]||[]).push(r);});return _cov.m[ym]=o;
 }
 function plFloat(l,ym){return !!l.fx&&!l.ap&&!plCov(ym)[l.id];}
 function plOccs(){
@@ -1117,7 +1119,7 @@ function pendHTML(L,cal){
 }
 var _fcs={};
 function payBtn(r){_fcs[r.id]=r;return '<button class="fck" data-pay="'+r.id+'" aria-label="'+(r.a>0?'Ya lo he cobrado':'Ya me lo han cobrado')+'"><svg viewBox="0 0 24 24"><path d="M6.5 12.6l3.7 3.7 7.3-8.1"/></svg></button>';}
-function fcRow(r,sw){_fcs[r.id]=r;return '<div class="tx fc'+(sw?"":" wb")+'"'+(sw?"":' style="--wc:'+wCol(r.w)+'"')+' data-fc="'+r.id+'"><div class="ic">'+catIco(r.c)+(r.a<0?FXB:"")+'</div><div class="t"><div>'+esc(r.c)+'</div><small>'+[r.n?esc(r.n):"",sw?"":esc(short(r.w))].filter(Boolean).join(" · ")+'</small></div><div class="a '+(r.a<0?"neg":"pos")+'">'+eur(r.a)+'</div></div>';}
+function fcRow(r,sw){_fcs[r.id]=r;return '<div class="tx fc'+(sw?"":" wb")+'"'+(sw?"":' style="--wc:'+wCol(r.w)+'"')+' data-fc="'+r.id+'"><div class="ic">'+catIco(r.c)+FXB+'</div><div class="t"><div>'+esc(r.c)+'</div><small>'+[r.n?esc(r.n):"",sw?"":esc(short(r.w))].filter(Boolean).join(" · ")+'</small></div><div class="a '+(r.a<0?"neg":"pos")+'">'+eur(r.a)+'</div></div>';}
 // un pendiente pasa a movimiento real, con fecha de hoy
 function flip(fn){
   var q="#v-tx .fxc,#v-tx .pcont>.card,#v-tx .txwrap",o={};each(q,function(e,i){o[e.dataset.fx||e.className]=e.getBoundingClientRect();});fn();
@@ -1158,8 +1160,8 @@ document.addEventListener("click",function(e){var el=e.target.closest&&e.target.
 // recurrentes: los que están en Ajustes › Recurrentes (los pendientes, una vez pagados, son movimientos normales)
 var _fxc={};
 function isFix(r){
-  if(r.a>=0||(r.t!=="gasto"&&r.t!=="inversion"))return false;if(r.rec)return true;
-  if(_fxc.v!==DATAV||_fxc.p!==S.plan||_fxc.n!==TX.length)_fxc={v:DATAV,p:S.plan,n:TX.length,m:{},r:S.recurring.map(function(q){return {c:q.c,n:normN(q.n),a:Math.abs(Number(q.a))||0};})};
+  if(r.rec)return true;if(r.a>=0||(r.t!=="gasto"&&r.t!=="inversion"))return false;
+  if(_fxc.v!==DATAV||_fxc.p!==S.plan||_fxc.n!==TX.length)_fxc={v:DATAV,p:S.plan,n:TX.length,m:{},r:S.recurring.map(function(q){return {c:recCat(q),n:normN(q.n),a:Math.abs(Number(q.a))||0};})};
   var k=_fxc.m[r.id];if(k!==undefined)return k;var n=normN(r.n);
   k=_fxc.r.some(function(q){return q.c===r.c&&q.n===n&&Math.abs(-r.a-q.a)<=q.a*0.35;});
   return _fxc.m[r.id]=k;
@@ -1534,6 +1536,9 @@ function exportText(ym){
 // =================== AJUSTES ===================
 var setCatType="gasto",setPage=null;
 var NEWS=[
+ {v:"1.23.1",d:"23 dic 2026",it:[
+  ["repeat","Recurrentes en forma de transferencia","Una inversión que se hace como transferencia automática ya no aparece arriba como pendiente: el plan sabe que se apunta sola."]
+ ]},
  {v:"1.23",d:"23 dic 2026",it:[
   ["check-circle","Lo de cada mes, arriba y sin fecha","Los cargos sin día fijo y la nómina están juntos encima del calendario. Toca el ✓ cuando lleguen: se apuntan hoy y desaparecen de ahí. Si borras el movimiento, vuelven. Si no van a llegar, tócalos y quítalos."],
   ["list-bullets","Una sola lista","Lo que falta por llegar está en su sitio por fecha, con borde discontinuo."],
@@ -2210,7 +2215,7 @@ function editRec(i){
     var gen=runRecurring();commit(gen,[],true);rerender();
     if(gen.length)setTimeout(function(){toast(gen.length+" movimiento"+(gen.length>1?"s":"")+" generado"+(gen.length>1?"s":""));},1900);
   });
-  function drawW(){$("rW").innerHTML=type==="transferencia"?'<div class="row2"><div><label class="f">Desde</label><select id="rWa">'+walletOptions(r.w)+'</select></div><div><label class="f">Hacia</label><select id="rW2">'+walletOptions(r.w2)+'</select></div></div>':'<label class="f">Cuenta</label><select id="rWa">'+walletOptions(r.w)+'</select>';$("rCB").style.display=type==="transferencia"?"none":"block";}
+  function drawW(){$("rW").innerHTML=type==="transferencia"?'<div class="row2"><div><label class="f">Desde</label><select id="rWa">'+walletOptions(r.w)+'</select></div><div><label class="f">Hacia</label><select id="rW2">'+walletOptions(r.w2||(S.wallets.filter(function(w){return !w.hidden&&w.name!==r.w;})[0]||{}).name)+'</select></div></div>':'<label class="f">Cuenta</label><select id="rWa">'+walletOptions(r.w)+'</select>';$("rCB").style.display=type==="transferencia"?"none":"block";}
   function drawC(){var cs=S.cats.filter(function(c){return c.type===type&&!c.hidden;});$("rC").innerHTML=cs.map(function(c){return '<button data-c="'+esc(c.name)+'" class="'+(c.name===cat?"on":"")+'"><i>'+catIco(c.name)+'</i>'+esc(c.name)+'</button>';}).join("");each("#rC button",function(b){b.onclick=function(){cat=b.dataset.c;drawC();};});}
   function drawM(){$("rMB").style.display=$("rF").value==="anual"?"block":"none";}
   each("#rT button",function(b){b.onclick=function(){type=b.dataset.t;each("#rT button",function(x){x.classList.toggle("on",x===b);});drawW();drawC();};});
